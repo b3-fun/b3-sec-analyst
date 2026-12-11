@@ -176,12 +176,7 @@ def create_app(
         items = store.list_analyses(limit=limit)
         return JSONResponse(content={"analyses": items, "count": len(items)}, headers=NO_CACHE_HEADERS)
 
-    @app.get("/api/analyses/{analysis_id}")
-    async def get_analysis(request: Request, analysis_id: str) -> JSONResponse:
-        store: AnalysisStore = request.app.state.store
-        item = store.get_analysis(analysis_id)
-        if item is None:
-            raise HTTPException(status_code=404, detail=f"Analysis '{analysis_id}' not found.")
+    def _refresh_svg_chart(item: dict[str, Any]) -> None:
         payload = item.get("payload")
         if (
             item.get("status") == "completed"
@@ -196,6 +191,14 @@ def create_app(
                 ticker=ticker,
                 currency=currency,
             )
+
+    @app.get("/api/analyses/{analysis_id}")
+    async def get_analysis(request: Request, analysis_id: str) -> JSONResponse:
+        store: AnalysisStore = request.app.state.store
+        item = store.get_analysis(analysis_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Analysis '{analysis_id}' not found.")
+        _refresh_svg_chart(item)
         return JSONResponse(content=item, headers=NO_CACHE_HEADERS)
 
     @app.get("/api/analyses/{analysis_id}/stream")
@@ -252,6 +255,7 @@ def create_app(
         if item["status"] != "completed":
             raise HTTPException(status_code=409, detail="Complete the analysis before rendering a tear-sheet card.")
 
+        _refresh_svg_chart(item)
         card_html = build_tear_sheet_card_html(item, theme=req_opts.theme)
 
         if cfg_state.demo_mode:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,10 @@ from app.b3iq_client import B3IQClient
 from app.config import Settings
 from app.main import create_app
 from app.quant_math import (
+    build_financial_svg_chart,
     compute_altman_z_double_prime,
     evaluate_financial_math,
+    format_axis_money,
     run_forensics_computation,
 )
 
@@ -491,6 +494,12 @@ def test_healthz_and_static_assets(tmp_path: Path) -> None:
         assert css.status_code == 200
         assert css.headers["cache-control"] == "private, no-cache"
         assert "tabular-nums" in css.text
+        assert "align-items: stretch;" in css.text
+        assert ".chart-meta-footer" in css.text
+        assert ".flags-footer" in css.text
+
+        assert 'id="chart-meta-footer"' in html.text
+        assert 'id="flags-toggle-btn"' in html.text
 
         kit_css = tc.get("/b3iq-ui.css")
         assert kit_css.status_code == 200
@@ -800,4 +809,51 @@ def test_unknown_company_returns_honest_structured_error(tmp_path: Path) -> None
         assert detail["status"] == "failed"
         assert detail["error"]["code"] == "company_not_found"
         assert detail["error"]["status"] == 404
+
+
+def test_svg_chart_nice_ticks_bar_cap_and_unobstructed_right_axis() -> None:
+    # Reproduce the exact MSFT FY2023-FY2026 numbers from production.
+    msft_periods = [
+        {"label": "FY2023", "period_end": "2023-06-30", "revenue_display": 211.91e9, "yoy_revenue_growth_pct": None, "operating_margin_pct": 41.8, "net_margin_pct": 34.1},
+        {"label": "FY2024", "period_end": "2024-06-30", "revenue_display": 245.12e9, "yoy_revenue_growth_pct": 15.7, "operating_margin_pct": 44.6, "net_margin_pct": 36.0},
+        {"label": "FY2025", "period_end": "2025-06-30", "revenue_display": 281.72e9, "yoy_revenue_growth_pct": 14.9, "operating_margin_pct": 45.6, "net_margin_pct": 36.1},
+        {"label": "FY2026", "period_end": "2026-06-30", "revenue_display": 331.84e9, "yoy_revenue_growth_pct": 17.8, "operating_margin_pct": 46.8, "net_margin_pct": 40.3},
+    ]
+    svg = build_financial_svg_chart(msft_periods, ticker="MSFT", currency="USD")
+
+    # 1. Left Y-axis ticks must be clean rounded nice numbers (never $460.89B / $345.67B).
+    assert "$460.89B" not in svg
+    assert "$345.67B" not in svg
+    for expected_tick in ("$0", "$200B", "$400B", "$600B", "$800B"):
+        assert f">{expected_tick}</text>" in svg
+
+    # 2. All 5 right Y-axis ticks (0%, 15%, 30%, 45%, 60%) must remain completely unobstructed.
+    for pct_tick in ("0%", "15%", "30%", "45%", "60%"):
+        assert f">{pct_tick}</text>" in svg
+
+    # 3. Right-side end-labels (46.8%, 40.3%) must sit strictly to the right of the axis tick column.
+    tick_45_m = re.search(r'<text x="([0-9.]+)"[^>]*>45%</text>', svg)
+    end_op_m = re.search(r'<text x="([0-9.]+)"[^>]*>46\.8%</text>', svg)
+    end_net_m = re.search(r'<text x="([0-9.]+)"[^>]*>40\.3%</text>', svg)
+    assert tick_45_m and end_op_m and end_net_m
+    assert float(end_op_m.group(1)) >= float(tick_45_m.group(1)) + 36.0
+    assert float(end_net_m.group(1)) >= float(tick_45_m.group(1)) + 36.0
+
+    # 4. Max revenue bar height capped <= 62% of plot height (plot_h = 192), and FY2026 net margin dot
+    #    (40.3%) sits cleanly ABOVE the FY2026 blue bar top with zero collision!
+    blue_bar_m = re.search(r'<rect x="[0-9.]+" y="([0-9.]+)" width="[0-9.]+" height="([0-9.]+)" rx="4" fill="#306aff"', svg)
+    net_dot_m = re.search(r'<circle cx="[0-9.]+" cy="([0-9.]+)" r="3\.4"[^>]*><title>Net margin: 40\.3%</title>', svg)
+    assert blue_bar_m and net_dot_m
+    bar_top_y = float(blue_bar_m.group(1))
+    bar_height = float(blue_bar_m.group(2))
+    net_dot_y = float(net_dot_m.group(1))
+    assert bar_height <= 192.0 * 0.62 + 0.5
+    assert net_dot_y + 10.0 < bar_top_y, f"Net margin dot y={net_dot_y} collided with blue bar top y={bar_top_y}"
+
+    # Verify axis currency formatting strips ugly trailing zeros cleanly.
+    assert format_axis_money(0.0, "USD") == "$0"
+    assert format_axis_money(200e9, "USD") == "$200B"
+    assert format_axis_money(2.5e9, "EUR") == "€2.5B"
+    assert format_axis_money(1e12, "USD") == "$1T"
+
 

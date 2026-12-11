@@ -115,6 +115,37 @@ def format_compact_money(value: float | None, currency: str = "USD") -> str:
     return f"{sign}{sym}{av:,.0f}"
 
 
+def _nice_axis_step(min_max: float, ticks: int = 4) -> float:
+    """Compute a clean 'nice number' step (1, 2, 2.5, 5, 10 × 10^n) so ticks * step >= min_max."""
+    if min_max <= 0 or ticks <= 0:
+        return 1.0
+    raw_step = min_max / ticks
+    exp = math.floor(math.log10(raw_step))
+    base = 10.0**exp
+    scaled = raw_step / base
+    for mult in (1.0, 2.0, 2.5, 5.0, 10.0):
+        if scaled <= mult + 1e-9:
+            return mult * base
+    return 10.0 * base
+
+
+def format_axis_money(value: float, currency: str = "USD") -> str:
+    """Format rounded Y-axis currency ticks cleanly without trailing decimals (e.g. $0, $200B, $2.5B)."""
+    sym = CURRENCY_SYMBOLS.get(currency, "$")
+    if abs(value) < 1e-9:
+        return f"{sym}0"
+    sign = "-" if value < 0 else ""
+    av = abs(value)
+    for threshold, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if av >= threshold - 1e-6:
+            scaled = av / threshold
+            if abs(scaled - round(scaled)) < 1e-6:
+                return f"{sign}{sym}{round(scaled):d}{suffix}"
+            txt = f"{scaled:.2f}".rstrip("0").rstrip(".")
+            return f"{sign}{sym}{txt}{suffix}"
+    return f"{sign}{sym}{av:,.0f}"
+
+
 def normalize_duration_facts(
     facts: list[dict[str, Any]],
     metric_name: str,
@@ -281,11 +312,7 @@ def build_financial_svg_chart(
 ) -> str:
     """Render a collision-free multi-period Revenue + Operating/Net Margin inline SVG chart."""
     w, h = 760, 264
-    pad_l, pad_r, pad_t, pad_b = 64, 76, 30, 42
-    plot_w = w - pad_l - pad_r
-    plot_h = h - pad_t - pad_b
-    plot_r = w - pad_r
-    baseline_y = pad_t + plot_h
+    pad_t, pad_b = 30, 42
     sans_font = "Manrope App, -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif"
     mono_font = "Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
 
@@ -300,9 +327,12 @@ def build_financial_svg_chart(
             f"</svg>"
         )
 
+    ticks = 4
     revs = [float(p["revenue_display"]) for p in display_periods]
-    # Scale bars cleanly into the lower ~72% of plot height to preserve breathing room for margin lines
-    max_rev = max(max(revs), 1.0) / 0.72
+    # Cap maximum revenue bar height at <= 62% of plot height so margin lines & dots clear bars cleanly,
+    # and snap the left Y-axis ceiling to clean 'nice number' step intervals (1, 2, 2.5, 5, 10 × 10^n).
+    rev_step = _nice_axis_step(max(max(revs), 1.0) / 0.62, ticks)
+    max_rev = rev_step * ticks
 
     margin_vals: list[float] = []
     for p in display_periods:
@@ -310,12 +340,35 @@ def build_financial_svg_chart(
             margin_vals.append(float(p["operating_margin_pct"]))
         if p.get("net_margin_pct") is not None:
             margin_vals.append(float(p["net_margin_pct"]))
-    min_m = min(margin_vals + [0.0])
-    max_m = max(margin_vals + [20.0])
-    min_m = math.floor(min_m / 10.0) * 10.0
-    max_m = math.ceil((max_m + 5.0) / 10.0) * 10.0
+    raw_min_m = min(margin_vals + [0.0])
+    raw_max_m = max(margin_vals + [20.0])
+    min_m = 0.0
+    max_m = 60.0
+    for cand in (5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 50.0, 100.0):
+        cand_min = math.floor(raw_min_m / cand) * cand
+        cand_max = cand_min + ticks * cand
+        if cand_max >= raw_max_m + 4.0:
+            min_m = cand_min
+            max_m = cand_max
+            break
+    else:
+        m_step = _nice_axis_step(max(raw_max_m - raw_min_m + 8.0, 20.0), ticks)
+        min_m = math.floor(raw_min_m / m_step) * m_step
+        max_m = min_m + ticks * m_step
     if max_m <= min_m:
         max_m = min_m + 20.0
+
+    # Reserve dedicated, non-overlapping right-side columns:
+    #   [plot area] --8px--> [right Y-axis ticks] --14px--> [swatch + end-labels]
+    pad_l = 58
+    tick_col_w = 34 if (min_m < 0 or max_m >= 100) else 26
+    pad_r = 8 + tick_col_w + 14 + 56
+    plot_w = w - pad_l - pad_r
+    plot_h = h - pad_t - pad_b
+    plot_r = w - pad_r
+    end_label_dot_x = plot_r + 8 + tick_col_w + 14
+    end_label_text_x = end_label_dot_x + 7
+    baseline_y = pad_t + plot_h
 
     def y_rev(v: float) -> float:
         return baseline_y - (max(0.0, v) / max_rev) * plot_h
@@ -356,18 +409,18 @@ def build_financial_svg_chart(
             nm = float(p["net_margin_pct"])
             net_points.append((cx, y_margin(nm), nm))
 
-    # Compute de-conflicted right-edge margin end-label positions (outside the rightmost bar at x = plot_r + 8)
+    # De-conflict right-side series end-labels (placed cleanly to the right of the unobstructed % ticks)
     op_end_y: float | None = op_points[-1][1] if op_points else None
     net_end_y: float | None = net_points[-1][1] if net_points else None
     if op_end_y is not None and net_end_y is not None:
-        if abs(op_end_y - net_end_y) < 15.0:
+        if abs(op_end_y - net_end_y) < 16.0:
             mid_y = (op_end_y + net_end_y) / 2.0
             if op_end_y <= net_end_y:
-                op_end_y = max(pad_t + 8.0, mid_y - 7.5)
-                net_end_y = min(baseline_y - 4.0, mid_y + 7.5)
+                op_end_y = max(pad_t + 8.0, mid_y - 8.0)
+                net_end_y = min(baseline_y - 4.0, mid_y + 8.0)
             else:
-                net_end_y = max(pad_t + 8.0, mid_y - 7.5)
-                op_end_y = min(baseline_y - 4.0, mid_y + 7.5)
+                net_end_y = max(pad_t + 8.0, mid_y - 8.0)
+                op_end_y = min(baseline_y - 4.0, mid_y + 8.0)
 
     def _series_ys_at_x(pts: list[tuple[float, float, float]], xq: float) -> list[float]:
         out: list[float] = []
@@ -428,12 +481,11 @@ def build_financial_svg_chart(
         f'<text x="{plot_r - 60}" y="19" fill="#71717a" font-family="{sans_font}" font-size="11" font-weight="500">Net margin</text>',
     ]
 
-    # Horizontal gridlines + left revenue axis + non-colliding right % axis ticks
-    ticks = 4
+    # Horizontal gridlines + nice-number left revenue axis + completely unobstructed right % axis ticks
     for i in range(ticks + 1):
         frac = i / ticks
         gy = baseline_y - frac * plot_h
-        rv = frac * max_rev
+        rv = i * rev_step
         mv = min_m + frac * (max_m - min_m)
         stroke_col = "#d4d4d8" if i == 0 else "#e4e4e7"
         lines.append(
@@ -443,17 +495,13 @@ def build_financial_svg_chart(
         lines.append(
             f'<text x="{pad_l - 8}" y="{gy + 3.5:.1f}" fill="#71717a" '
             f'font-family="{mono_font}" font-size="10" text-anchor="end">'
-            f"{html_escape(format_compact_money(rv, currency))}</text>"
+            f"{html_escape(format_axis_money(rv, currency))}</text>"
         )
-        collides_end_label = (op_end_y is not None and abs(gy - op_end_y) < 14.0) or (
-            net_end_y is not None and abs(gy - net_end_y) < 14.0
+        lines.append(
+            f'<text x="{plot_r + 8}" y="{gy + 3.5:.1f}" fill="#71717a" '
+            f'font-family="{mono_font}" font-size="10" text-anchor="start">'
+            f"{mv:.0f}%</text>"
         )
-        if not collides_end_label:
-            lines.append(
-                f'<text x="{plot_r + 8}" y="{gy + 3.5:.1f}" fill="#a1a1aa" '
-                f'font-family="{mono_font}" font-size="10" text-anchor="start">'
-                f"{mv:.0f}%</text>"
-            )
 
     # Zero line for margins if min_m < 0
     if min_m < 0 < max_m:
@@ -533,7 +581,7 @@ def build_financial_svg_chart(
             f"{html_escape(ltxt)}</text>"
         )
 
-    # Operating Margin polyline + points + clean right-margin callout outside plot area
+    # Operating Margin polyline + points + right-side callout cleanly to the right of the % axis ticks
     if len(op_points) >= 2:
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in op_points)
         lines.append(
@@ -547,15 +595,18 @@ def build_financial_svg_chart(
         )
         if idx == len(op_points) - 1 and op_end_y is not None:
             lines.append(
-                f'<line x1="{x + 5:.1f}" y1="{y:.1f}" x2="{plot_r + 4:.1f}" y2="{op_end_y:.1f}" '
-                f'stroke="#16a34a" stroke-width="1" stroke-dasharray="2 2" opacity="0.55"/>'
+                f'<line x1="{x + 5:.1f}" y1="{y:.1f}" x2="{plot_r:.1f}" y2="{y:.1f}" '
+                f'stroke="#16a34a" stroke-width="1" stroke-dasharray="2 2" opacity="0.5"/>'
             )
             lines.append(
-                f'<text x="{plot_r + 8:.1f}" y="{op_end_y + 3.5:.1f}" fill="#006f31" '
+                f'<circle cx="{end_label_dot_x:.1f}" cy="{op_end_y:.1f}" r="2.7" fill="#16a34a"/>'
+            )
+            lines.append(
+                f'<text x="{end_label_text_x:.1f}" y="{op_end_y + 3.5:.1f}" fill="#006f31" '
                 f'font-family="{mono_font}" font-size="10.5" font-weight="600" text-anchor="start">{val:.1f}%</text>'
             )
 
-    # Net Margin polyline + points + clean right-margin callout outside plot area
+    # Net Margin polyline + points + right-side callout cleanly to the right of the % axis ticks
     if len(net_points) >= 2:
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in net_points)
         lines.append(
@@ -569,11 +620,14 @@ def build_financial_svg_chart(
         )
         if idx == len(net_points) - 1 and net_end_y is not None:
             lines.append(
-                f'<line x1="{x + 5:.1f}" y1="{y:.1f}" x2="{plot_r + 4:.1f}" y2="{net_end_y:.1f}" '
-                f'stroke="#d97706" stroke-width="1" stroke-dasharray="2 2" opacity="0.55"/>'
+                f'<line x1="{x + 5:.1f}" y1="{y:.1f}" x2="{plot_r:.1f}" y2="{y:.1f}" '
+                f'stroke="#d97706" stroke-width="1" stroke-dasharray="2 2" opacity="0.5"/>'
             )
             lines.append(
-                f'<text x="{plot_r + 8:.1f}" y="{net_end_y + 3.5:.1f}" fill="#805400" '
+                f'<circle cx="{end_label_dot_x:.1f}" cy="{net_end_y:.1f}" r="2.7" fill="#d97706"/>'
+            )
+            lines.append(
+                f'<text x="{end_label_text_x:.1f}" y="{net_end_y + 3.5:.1f}" fill="#805400" '
                 f'font-family="{mono_font}" font-size="10.5" font-weight="600" text-anchor="start">{val:.1f}%</text>'
             )
 
@@ -987,6 +1041,8 @@ def build_sandbox_verification_script() -> str:
         safe_yoy,
         compute_altman_z_double_prime,
         format_compact_money,
+        _nice_axis_step,
+        format_axis_money,
         normalize_duration_facts,
         normalize_instant_facts,
         _match_instant_for_end,

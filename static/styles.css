@@ -816,19 +816,30 @@ kbd {
   text-overflow: ellipsis;
 }
 
-/* Two-Column Chart + Red-Flag Checklist */
+/* Two-Column Chart + Red-Flag Checklist — equal stretched heights, zero clipped badges */
 .two-col-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
   gap: 12px;
-  align-items: start;
+  align-items: stretch;
+}
+
+.chart-panel,
+.flags-panel {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .chart-body {
   padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 0;
 }
 
 .chart-stage {
+  margin: auto 0;
   border-radius: 8px;
   overflow: hidden;
 }
@@ -839,21 +850,84 @@ kbd {
   display: block;
 }
 
-/* Red-Flag & Footnote Checklist — Clean .b3-rows hairlines, ZERO nested boxes, ZERO left accent stripes */
-.flags-body {
-  padding: 4px 14px 12px;
+.chart-meta-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 4px 0;
+  border-top: 1px solid var(--app-sborder);
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--app-stext);
+  font-variant-numeric: tabular-nums;
 }
 
-.flags-list {
-  max-height: 312px;
-  overflow-y: auto;
+.chart-meta-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.chart-meta-sep {
+  color: var(--app-ttext);
+}
+
+/* Red-Flag & Footnote Checklist — Clean .b3-rows hairlines, ZERO nested boxes, ZERO left accent stripes */
+.flags-body {
+  padding: 4px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 0;
+}
+
+.flags-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.flags-overflow-wrap[hidden="until-found"] {
+  display: block !important;
+  content-visibility: hidden;
+}
+
+.flags-overflow-list {
+  border-top: 1px solid var(--app-sborder);
+}
+
+.flags-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: auto;
+  border-top: 1px solid var(--app-sborder);
+}
+
+.flags-footer-meta {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--app-stext);
+  font-variant-numeric: tabular-nums;
+}
+
+.flags-toggle-btn {
+  min-height: 24px !important;
+  padding: 0 9px !important;
+  font-size: 11.5px !important;
 }
 
 .flag-item {
-  padding: 10px 0;
+  padding: 8px 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .flag-top {
@@ -888,20 +962,20 @@ kbd {
 
 .flag-title {
   font-weight: 600;
-  font-size: 13.5px;
-  line-height: 1.35;
+  font-size: 13px;
+  line-height: 1.32;
   color: var(--app-ptext);
 }
 
 .flag-evidence {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--app-stext);
-  line-height: 1.45;
+  line-height: 1.4;
   overflow-wrap: break-word;
 }
 
 .flag-ref {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--app-ttext);
 }
 

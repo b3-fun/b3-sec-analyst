@@ -300,6 +300,7 @@
               </div>
               <div class="b3-card-body chart-body">
                 <div class="chart-stage" id="chart-stage"></div>
+                <div class="chart-meta-footer" id="chart-meta-footer"></div>
               </div>
             </section>
 
@@ -311,7 +312,23 @@
                 <span class="b3-pill" data-tone="quiet" id="flags-count">0 checks</span>
               </div>
               <div class="b3-card-body flags-body">
-                <ul class="b3-rows flags-list" id="flags-list"></ul>
+                <div class="flags-content">
+                  <ul class="b3-rows flags-list" id="flags-list"></ul>
+                  <div class="flags-overflow-wrap" id="flags-overflow-wrap" hidden>
+                    <ul class="b3-rows flags-list flags-overflow-list" id="flags-overflow-list"></ul>
+                  </div>
+                </div>
+                <div class="flags-footer" id="flags-footer" hidden>
+                  <span class="flags-footer-meta" id="flags-footer-meta"></span>
+                  <button
+                    type="button"
+                    class="b3-btn b3-btn-raised flags-toggle-btn"
+                    data-size="xs"
+                    id="flags-toggle-btn"
+                    aria-expanded="false"
+                    aria-controls="flags-overflow-wrap"
+                  ></button>
+                </div>
               </div>
             </section>
           </div>

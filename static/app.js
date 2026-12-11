@@ -29,6 +29,8 @@
     suggestions: [],
     activeSuggestionIdx: -1,
     traceExpandedManual: false,
+    flagsExpanded: false,
+    flagsTotalCount: 0,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -72,10 +74,16 @@
     kpiStrip: $("kpi-strip"),
     telemetryBar: $("telemetry-bar"),
     chartStage: $("chart-stage"),
+    chartMetaFooter: $("chart-meta-footer"),
     chartBadge: $("chart-badge"),
     fxBadge: $("fx-badge"),
     flagsCount: $("flags-count"),
     flagsList: $("flags-list"),
+    flagsOverflowWrap: $("flags-overflow-wrap"),
+    flagsOverflowList: $("flags-overflow-list"),
+    flagsFooter: $("flags-footer"),
+    flagsFooterMeta: $("flags-footer-meta"),
+    flagsToggleBtn: $("flags-toggle-btn"),
     xbrlTableUnit: $("xbrl-table-unit"),
     restatementBadge: $("restatement-badge"),
     xbrlTableBody: $("xbrl-table-body"),
@@ -601,6 +609,7 @@
     closeEventSource();
     state.activeId = analysisId;
     state.traceExpandedManual = false;
+    state.flagsExpanded = false;
     renderHistory();
     closeMobileSidebar();
 
@@ -785,7 +794,7 @@
       )
       .join("");
 
-    // SVG Chart
+    // SVG Chart + Filing Metadata & XBRL Verification Footer
     els.chartStage.innerHTML = p.svg_chart || "";
     els.chartBadge.textContent = audit.verified_in_sandbox ? "Sandbox verified" : "Deterministic SVG";
     els.fxBadge.textContent =
@@ -793,37 +802,64 @@
         ? `ECB FX 1 USD = ${Number(fx.rate).toFixed(4)} ${cur} (${fx.date || ""})`
         : "SEC EDGAR · USD";
 
-    // Red-Flag & Footnote Checklist — clean .b3-rows hairlines, zero left borders
-    els.flagsCount.textContent = `${flags.length} check${flags.length === 1 ? "" : "s"}`;
-    els.flagsList.innerHTML = flags
-      .map((fl) => {
-        const sev = String(fl.severity || "info").toLowerCase();
-        const sevMeta =
-          sev === "high"
-            ? { tone: "error", label: "High", icon: ICON_ALERT_12 }
-            : sev === "medium"
-            ? { tone: "warning", label: "Medium", icon: ICON_ALERT_12 }
-            : sev === "low"
-            ? { tone: "brand", label: "Low", icon: ICON_INFO_12 }
-            : { tone: "success", label: "Clear", icon: ICON_CHECK_12 };
-        const src = fl.source === "python_xbrl" ? "Python XBRL" : "Filing review";
-        const refText = fl.metric_ref ? `<div class="flag-ref mono">${escapeHtml(fl.metric_ref)}</div>` : "";
-        return `
-          <li class="flag-item">
-            <div class="flag-top">
-              <div class="flag-lead">
-                <span class="b3-pill" data-tone="${sevMeta.tone}">${sevMeta.icon}<span>${sevMeta.label}</span></span>
-                <span class="flag-cat">${escapeHtml(fl.category || "Forensics")}</span>
-              </div>
-              <span class="flag-src">${escapeHtml(src)}</span>
+    const latestAnnual = periods.length ? periods[periods.length - 1] : null;
+    const firstAnnual = periods.length ? periods[0] : null;
+    const latest10k = filings.find((f) => /^10-K/i.test(String(f.form || ""))) || filings[0] || null;
+    const periodSpan =
+      firstAnnual && latestAnnual && firstAnnual.label !== latestAnnual.label
+        ? `${firstAnnual.label}–${latestAnnual.label} (${periods.length} FYs)`
+        : latestAnnual
+          ? `${latestAnnual.label} (1 FY)`
+          : "SEC XBRL";
+    const filedDate = (latest10k && latest10k.filing_date) || (latestAnnual && latestAnnual.filed) || "";
+    const filingLabel = latest10k && latest10k.form ? `${latest10k.form} filed ${filedDate}` : filedDate ? `Filed ${filedDate}` : "";
+    const tagCount = Object.keys(p.tags_used || {}).length;
+    const verifyMode = audit.verified_in_sandbox ? "Egress-deny Python sandbox" : "Deterministic Python";
+    const leftMetaParts = [periodSpan, filingLabel].filter(Boolean);
+    const rightMetaParts = [tagCount ? `${tagCount} XBRL concepts` : null, verifyMode].filter(Boolean);
+    els.chartMetaFooter.innerHTML = `
+      <span class="chart-meta-group">${leftMetaParts.map((s) => `<span>${escapeHtml(s)}</span>`).join('<span class="chart-meta-sep" aria-hidden="true">·</span>')}</span>
+      <span class="chart-meta-group">${rightMetaParts.map((s) => `<span>${escapeHtml(s)}</span>`).join('<span class="chart-meta-sep" aria-hidden="true">·</span>')}</span>
+    `;
+
+    // Red-Flag & Footnote Checklist — show crisp top-2 preview by default so 3rd check is never clipped at 1280×800
+    const INITIAL_VISIBLE_FLAGS = 2;
+    const renderFlagItemHtml = (fl) => {
+      const sev = String(fl.severity || "info").toLowerCase();
+      const sevMeta =
+        sev === "high"
+          ? { tone: "error", label: "High", icon: ICON_ALERT_12 }
+          : sev === "medium"
+          ? { tone: "warning", label: "Medium", icon: ICON_ALERT_12 }
+          : sev === "low"
+          ? { tone: "brand", label: "Low", icon: ICON_INFO_12 }
+          : { tone: "success", label: "Clear", icon: ICON_CHECK_12 };
+      const src = fl.source === "python_xbrl" ? "Python XBRL" : "Filing review";
+      const refText = fl.metric_ref ? `<div class="flag-ref mono">${escapeHtml(fl.metric_ref)}</div>` : "";
+      return `
+        <li class="flag-item">
+          <div class="flag-top">
+            <div class="flag-lead">
+              <span class="b3-pill" data-tone="${sevMeta.tone}">${sevMeta.icon}<span>${sevMeta.label}</span></span>
+              <span class="flag-cat">${escapeHtml(fl.category || "Forensics")}</span>
             </div>
-            <div class="flag-title">${escapeHtml(fl.title || "")}</div>
-            <div class="flag-evidence">${escapeHtml(fl.evidence || "")}</div>
-            ${refText}
-          </li>
-        `;
-      })
-      .join("");
+            <span class="flag-src">${escapeHtml(src)}</span>
+          </div>
+          <div class="flag-title">${escapeHtml(fl.title || "")}</div>
+          <div class="flag-evidence">${escapeHtml(fl.evidence || "")}</div>
+          ${refText}
+        </li>
+      `;
+    };
+
+    const primaryFlags = flags.slice(0, INITIAL_VISIBLE_FLAGS);
+    const overflowFlags = flags.slice(INITIAL_VISIBLE_FLAGS);
+    state.flagsTotalCount = flags.length;
+
+    els.flagsCount.textContent = `${flags.length} check${flags.length === 1 ? "" : "s"}`;
+    els.flagsList.innerHTML = primaryFlags.map(renderFlagItemHtml).join("");
+    els.flagsOverflowList.innerHTML = overflowFlags.map(renderFlagItemHtml).join("");
+    syncFlagsExpansion();
 
     // Multi-Period XBRL Table
     els.xbrlTableUnit.textContent = cur;
@@ -928,6 +964,38 @@
         .join("");
     } else {
       els.irSection.hidden = true;
+    }
+  }
+
+  // Red-flag overflow disclosure (supports native Find-in-Page `until-found` where available)
+  function syncFlagsExpansion() {
+    const total = state.flagsTotalCount;
+    const hasOverflow = total > 2;
+    if (!hasOverflow) {
+      els.flagsOverflowWrap.hidden = true;
+      els.flagsToggleBtn.hidden = true;
+      els.flagsFooter.hidden = total === 0;
+      els.flagsFooterMeta.textContent =
+        total === 1 ? "Showing 1 of 1 check" : `Showing all ${total} checks`;
+      return;
+    }
+
+    els.flagsFooter.hidden = false;
+    els.flagsToggleBtn.hidden = false;
+    if (state.flagsExpanded) {
+      els.flagsOverflowWrap.removeAttribute("hidden");
+      els.flagsToggleBtn.setAttribute("aria-expanded", "true");
+      els.flagsToggleBtn.textContent = "Show top 2";
+      els.flagsFooterMeta.textContent = `Showing all ${total} checks`;
+    } else {
+      if ("onbeforematch" in HTMLElement.prototype) {
+        els.flagsOverflowWrap.setAttribute("hidden", "until-found");
+      } else {
+        els.flagsOverflowWrap.hidden = true;
+      }
+      els.flagsToggleBtn.setAttribute("aria-expanded", "false");
+      els.flagsToggleBtn.textContent = `View all ${total} checks`;
+      els.flagsFooterMeta.textContent = `Showing 2 of ${total} checks`;
     }
   }
 
@@ -1053,6 +1121,16 @@
   els.closeTracePanel.addEventListener("click", () => {
     els.tracePanel.hidden = true;
     syncTraceToggleUI();
+  });
+
+  els.flagsToggleBtn.addEventListener("click", () => {
+    state.flagsExpanded = !state.flagsExpanded;
+    syncFlagsExpansion();
+  });
+
+  els.flagsOverflowWrap.addEventListener("beforematch", () => {
+    state.flagsExpanded = true;
+    syncFlagsExpansion();
   });
 
   els.newAnalysisBtn.addEventListener("click", () => {
