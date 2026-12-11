@@ -9,6 +9,8 @@
     activeId: null,
     activeAnalysis: null,
     eventSource: null,
+    pollTimer: null,
+    seenEventSeqs: new Set(),
     pendingDeleteId: null,
     searchTimer: null,
     suggestions: [],
@@ -254,12 +256,14 @@
   async function loadHistory() {
     try {
       const res = await fetch("./api/analyses?limit=60", { cache: "no-store" });
-      if (!res.ok) return;
+      if (!res.ok) return [];
       const data = await res.json();
       state.analyses = Array.isArray(data.analyses) ? data.analyses : [];
       renderHistory();
+      return state.analyses;
     } catch (_) {
       // non-fatal
+      return [];
     }
   }
 
@@ -273,7 +277,7 @@
 
     if (!filtered.length) {
       els.historyList.innerHTML = `<div class="empty-history">${
-        q ? "No saved tear sheets match your filter." : "No saved tear sheets yet. Run a ticker to persist XBRL forensics in SQLite."
+        q ? "No saved tear sheets match your filter." : "No saved tear sheets yet."
       }</div>`;
       return;
     }
@@ -363,15 +367,20 @@
     }
   }
 
-  // SSE trace management
+  // SSE trace management + polling fallback
   function closeEventSource() {
     if (state.eventSource) {
       state.eventSource.close();
       state.eventSource = null;
     }
+    if (state.pollTimer) {
+      clearInterval(state.pollTimer);
+      state.pollTimer = null;
+    }
   }
 
   function resetTraceUI() {
+    state.seenEventSeqs.clear();
     els.tracePanel.hidden = false;
     els.traceEvents.innerHTML = "";
     els.traceEvents.hidden = false;
@@ -399,6 +408,11 @@
   }
 
   function appendTraceEvent(ev) {
+    if (ev && ev.seq !== undefined && ev.seq !== null) {
+      const seqKey = String(ev.seq);
+      if (state.seenEventSeqs.has(seqKey)) return;
+      state.seenEventSeqs.add(seqKey);
+    }
     updateStageRail(ev.stage, ev.event_type);
     const li = document.createElement("li");
     li.className = `trace-event-row ${ev.event_type || ""}`;
@@ -414,6 +428,36 @@
   function subscribeToStream(analysisId) {
     closeEventSource();
     resetTraceUI();
+    let finalized = false;
+
+    const finalizeCompleted = async () => {
+      if (finalized) return;
+      finalized = true;
+      els.traceDot.className = "pulse-dot done";
+      els.traceStatus.textContent = "VERIFIED";
+      els.runBtn.disabled = false;
+      els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
+      closeEventSource();
+      await loadHistory();
+      await openAnalysis(analysisId, { keepTrace: true });
+    };
+
+    const finalizeFailed = async (errObj, fallbackMsg) => {
+      if (finalized) return;
+      finalized = true;
+      els.traceDot.className = "pulse-dot failed";
+      els.traceStatus.textContent = "FAILED";
+      els.runBtn.disabled = false;
+      els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
+      const err = errObj || {};
+      showError(
+        `Forensics Error (${err.code || "upstream_error"})`,
+        err.detail || fallbackMsg || "Upstream B3IQ call failed."
+      );
+      closeEventSource();
+      await loadHistory();
+    };
+
     const es = new EventSource(`./api/analyses/${encodeURIComponent(analysisId)}/stream`);
     state.eventSource = es;
 
@@ -431,41 +475,47 @@
 
     es.addEventListener("completed", async (raw) => {
       handleEvent(raw);
-      els.traceDot.className = "pulse-dot done";
-      els.traceStatus.textContent = "VERIFIED";
-      els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
-      closeEventSource();
-      await loadHistory();
-      await openAnalysis(analysisId, { keepTrace: true });
+      await finalizeCompleted();
     });
 
     es.addEventListener("failed", async (raw) => {
       handleEvent(raw);
-      els.traceDot.className = "pulse-dot failed";
-      els.traceStatus.textContent = "FAILED";
-      els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
+      let err = {};
+      let msg = "Analysis failed.";
       try {
         const ev = JSON.parse(raw.data);
-        const err = ev.data && ev.data.error ? ev.data.error : {};
-        showError(
-          `Forensics Error (${err.code || "upstream_error"})`,
-          err.detail || ev.message || "Upstream B3IQ call failed."
-        );
+        err = ev.data && ev.data.error ? ev.data.error : {};
+        msg = ev.message || msg;
       } catch (_) {
-        showError("Forensics Error", "Analysis failed.");
+        // fallback message
       }
-      closeEventSource();
-      await loadHistory();
+      await finalizeFailed(err, msg);
     });
 
     es.onerror = () => {
-      if (es.readyState === EventSource.CLOSED) {
+      if (es.readyState === EventSource.CLOSED && finalized) {
         els.runBtn.disabled = false;
         els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
       }
     };
+
+    // Lightweight polling fallback guarantees live trace & completion behind SSE-buffering proxies.
+    state.pollTimer = setInterval(async () => {
+      if (finalized || state.activeId !== analysisId) return;
+      try {
+        const res = await fetch(`./api/analyses/${encodeURIComponent(analysisId)}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const analysis = await res.json();
+        (analysis.events || []).forEach(appendTraceEvent);
+        if (analysis.status === "completed") {
+          await finalizeCompleted();
+        } else if (analysis.status === "failed") {
+          await finalizeFailed(analysis.error, "Analysis failed.");
+        }
+      } catch (_) {
+        // ignore transient poll failures while stream is active
+      }
+    }, 1200);
   }
 
   // Launch analysis
@@ -1050,8 +1100,16 @@
     }
   });
 
-  // Boot
-  installDialogLightDismissFallback();
-  checkHealth();
-  loadHistory();
+  // Boot: auto-load the newest completed tear sheet if SQLite already has saved runs
+  async function boot() {
+    installDialogLightDismissFallback();
+    void checkHealth();
+    const analyses = await loadHistory();
+    const latestCompleted = analyses.find((a) => a.status === "completed");
+    if (latestCompleted && !state.activeId) {
+      await openAnalysis(latestCompleted.id);
+    }
+  }
+
+  void boot();
 })();

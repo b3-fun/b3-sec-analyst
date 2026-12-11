@@ -334,14 +334,14 @@ class B3IQClient:
     async def create_quant_sandbox(
         self,
         *,
-        vcpu: int = 2,
+        vcpu: int = 1,
         memory_mib: int = 1024,
         metadata: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Spawn an isolated code-interpreter hands sandbox: egress deny, no grant, no secrets."""
         tags: dict[str, str] = {
             "b3os.item": "sandbox/quant",
-            "b3os.app": self.settings.app_name,
+            "b3os.app": "sec-analyst",
         }
         if self.settings.sandbox_id:
             tags["head"] = self.settings.sandbox_id
@@ -422,6 +422,7 @@ class B3IQClient:
         dpr: int = 2,
         fmt: str = "png",
         theme: str = "dark",
+        style: dict[str, Any] | None = None,
         metadata: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -430,7 +431,7 @@ class B3IQClient:
             "dpr": dpr,
             "format": fmt,
             "theme": theme,
-            "style": {"background": "midnight", "frame": "none"},
+            "style": style if style is not None else {"background": "auto", "frame": "browser"},
         }
         if metadata:
             payload["metadata"] = metadata

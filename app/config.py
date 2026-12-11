@@ -44,7 +44,7 @@ class Settings:
             app_version=APP_VERSION,
             b3iq_api_url=os.getenv("B3IQ_API_URL", "http://127.0.0.1:7700").strip().rstrip("/"),
             b3iq_api_key=os.getenv("B3IQ_API_KEY", "").strip(),
-            b3iq_model=os.getenv("B3IQ_MODEL", "b3iq/default").strip() or "b3iq/default",
+            b3iq_model=os.getenv("B3IQ_MODEL", "b3os/default").strip() or "b3os/default",
             data_dir=Path(raw_data_dir),
             demo_mode=_parse_bool(os.getenv("DEMO_MODE"), default=False),
             sandbox_id=(

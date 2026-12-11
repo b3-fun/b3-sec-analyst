@@ -28,7 +28,7 @@ def _make_settings(tmp_path: Path, *, demo_mode: bool = False) -> Settings:
         app_version="1.0.0",
         b3iq_api_url="http://b3iq.test",
         b3iq_api_key="",
-        b3iq_model="b3iq/default",
+        b3iq_model="b3os/default",
         data_dir=tmp_path / "data",
         demo_mode=demo_mode,
         sandbox_id="sbx_head_01",
@@ -194,7 +194,7 @@ class MockB3IQGateway:
                 200,
                 json={
                     "id": "chatcmpl_mock_1",
-                    "model": (body_json or {}).get("model", "b3iq/default"),
+                    "model": (body_json or {}).get("model", "b3os/default"),
                     "choices": [{"message": {"role": "assistant", "content": json.dumps(memo_obj)}}],
                     "usage": {"prompt_tokens": 900, "completion_tokens": 260, "total_tokens": 1160},
                 },
@@ -547,17 +547,25 @@ def test_full_forensics_pipeline_fx_sandbox_sse_render_and_export(tmp_path: Path
         assert "stage" in event_names
         assert event_names[-1] == "completed"
 
-        # Verify isolated code-interpreter sandbox contract & cleanup
+        # Verify isolated code-interpreter sandbox contract (warm-pool shape) & cleanup
         assert len(gw.created_sandboxes) == 1
         sbx_req = gw.created_sandboxes[0]["payload"]
         assert sbx_req["template"] == "code-interpreter"
+        assert sbx_req["vcpu"] == 1
+        assert sbx_req["memory_mib"] == 1024
         assert sbx_req["egress"] == {"mode": "deny"}
         assert gw.deleted_sandboxes == [gw.created_sandboxes[0]["id"]]
 
-        # Verify in-sandbox placeholder auth on infer call
+        # Verify every /v1/actions/call uses @1 major ref format
+        action_calls = [c for c in gw.calls if c["path"] == "/v1/actions/call"]
+        assert len(action_calls) >= 5
+        assert all(str(c["json"]["ref"]).endswith("@1") for c in action_calls)
+
+        # Verify in-sandbox placeholder auth & b3os/default model on infer call
         infer_calls = [c for c in gw.calls if c["path"] == "/v1/infer/chat/completions"]
         assert len(infer_calls) == 1
         assert infer_calls[0]["auth"] == "Bearer in-sandbox"
+        assert infer_calls[0]["json"]["model"] == "b3os/default"
 
         # Verify persisted tear sheet in SQLite
         detail_res = tc.get(f"/api/analyses/{analysis_id}")
@@ -608,12 +616,17 @@ def test_full_forensics_pipeline_fx_sandbox_sse_render_and_export(tmp_path: Path
         assert "1 USD = 0.9000 EUR" in md_res.text
         assert "0001045810-25-000023" in md_res.text
 
-        # Verify B3IQ Render Card
+        # Verify B3IQ Render Card request contract (dpr, style, no device_scale_factor)
         render_res = tc.post(f"/api/analyses/{analysis_id}/render", json={"format": "png", "theme": "dark"})
         assert render_res.status_code == 200
         card = render_res.json()["render_card"]
         assert card["screenshot_id"] == "shot_mock_01"
         assert card["url"] == "https://cdn.b3iq.test/shots/shot_mock_01.png"
+        render_calls = [c for c in gw.calls if c["path"] == "/v1/render/screenshots"]
+        assert len(render_calls) == 1
+        assert render_calls[0]["json"]["dpr"] == 2
+        assert "device_scale_factor" not in render_calls[0]["json"]
+        assert render_calls[0]["json"]["style"] == {"background": "auto", "frame": "browser"}
 
         # Verify delete
         del_res = tc.delete(f"/api/analyses/{analysis_id}")

@@ -1,10 +1,10 @@
 version: 1
-name: b3-sec-analyst
+name: sec-analyst
 description: Autonomous SEC 10-K, 10-Q, and 8-K financial forensics analyst powered by keyless SEC EDGAR and ECB FX packs, B3IQ Browsers, isolated Python code-interpreter verification, Render tear-sheet cards, and SQLite persistence.
 
 infer:
   models:
-    - id: b3iq/default
+    - id: b3os/default
       kind: chat
 
 actions:
@@ -15,7 +15,7 @@ actions:
 sandboxes:
   - name: quant
     template: code-interpreter
-    vcpu: 2
+    vcpu: 1
     memory_mib: 1024
 
 volumes:
@@ -51,7 +51,7 @@ services:
         path: /data
     env:
       DATA_DIR: /data
-      B3IQ_MODEL: b3iq/default
+      B3IQ_MODEL: b3os/default
       PYTHONUNBUFFERED: "1"
     ports:
       - port: 8000
@@ -64,7 +64,7 @@ services:
     vcpu: 2
     memory_mib: 2048
     uses:
-      - model/b3iq/default
+      - model/b3os/default
       - vision
       - render
       - pack/io.b3os/sec-edgar

@@ -272,7 +272,12 @@ def create_app(
                 headers=NO_CACHE_HEADERS,
             )
 
-        artifacts = shot.get("artifacts") if isinstance(shot.get("artifacts"), list) else []
+        result_obj = shot.get("result") if isinstance(shot.get("result"), dict) else {}
+        artifacts = (
+            shot.get("artifacts")
+            if isinstance(shot.get("artifacts"), list)
+            else (result_obj.get("artifacts") if isinstance(result_obj.get("artifacts"), list) else [])
+        )
         primary = artifacts[0] if artifacts and isinstance(artifacts[0], dict) else {}
         card_record = {
             "screenshot_id": shot.get("id") or shot.get("screenshot_id"),

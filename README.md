@@ -1,6 +1,14 @@
 # b3-sec-analyst
 
-[![Deploy on B3IQ](https://b3iq.org/button.svg)](https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-sec-analyst)
+<a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-sec-analyst">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg" />
+    <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="36" />
+  </picture>
+</a>
+
+![sec-analyst B3IQ Architecture](./assets/architecture.svg)
 
 An SEC 10-K, 10-Q, and 8-K financial forensics desk built for B3IQ. Enter any US public ticker, company name, or CIK (`NVDA`, `AAPL`, `MSFT`, `PLTR`, `320193`) and the agent pulls primary XBRL facts from EDGAR, converts currencies using ECB reference rates, runs all ratio math inside an isolated `code-interpreter` sandbox (`egress: deny`), checks risk-factor disclosure shifts, and saves a complete tear sheet to SQLite.
 
@@ -12,7 +20,7 @@ No third-party paid API keys. No Vault connections to configure before deploy.
 npx b3iq deploy https://github.com/b3-fun/b3-sec-analyst
 ```
 
-Or click **Deploy on B3IQ** above. B3IQ builds the `analyst` FastAPI service from `requirements.txt`, mounts a 2 GiB persistent volume at `/data` for SQLite WAL storage, attaches the `quant` `code-interpreter` sandbox shape, grants access to `io.b3os/sec-edgar`, `io.b3os/frankfurter`, Browsers, Render, and `b3iq/default`, and locks the runtime service to `egress: deny` with a `$25` spend cap on port `8000`.
+Or click **Deploy on B3IQ** above. B3IQ builds the `analyst` FastAPI service from `requirements.txt`, mounts a 2 GiB persistent volume at `/data` for SQLite WAL storage, attaches the `quant` `code-interpreter` sandbox (`1 vCPU`, `1024 MiB`), grants access to `io.b3os/sec-edgar`, `io.b3os/frankfurter`, Browsers, Render, and `b3os/default`, and locks the runtime service to `egress: deny` with a `$25` spend cap on port `8000`.
 
 ## What runs on B3IQ
 
@@ -22,7 +30,7 @@ Or click **Deploy on B3IQ** above. B3IQ builds the `analyst` FastAPI service fro
 | ECB USD to EUR, GBP, and JPY FX normalization | `io.b3os/frankfurter` | None |
 | Latest investor relations & earnings release scraping | B3IQ Browsers (`/v1/vision/search`, `/v1/vision/scrape`) | None |
 | Verified financial math, restatement checks & SVG chart | `sandbox/quant` (`code-interpreter`, `egress: deny`) | None |
-| Evidence-grounded institutional forensics memo | `model/b3iq/default` (`/v1/infer/chat/completions`) | None (sandbox grant) |
+| Evidence-grounded institutional forensics memo | `model/b3os/default` (`/v1/infer/chat/completions`) | None (sandbox grant) |
 | Shareable 2x PNG tear-sheet card | B3IQ Render (`/v1/render/screenshots`) | None |
 | Persistent tear sheets & SSE trace replay | Volume `filings` at `/data/sec_analyst.db` (SQLite WAL) | None |
 
@@ -41,7 +49,7 @@ The script computes:
 - Altman Z''-score (`6.56*WC/TA + 3.26*RE/TA + 6.72*EBIT/TA + 1.05*BookEquity/TotalLiabilities`), returning `N/A` for filers missing current-asset splits instead of guessing
 - Comparative XBRL restatement checks when a later filing revises a previously reported fiscal year by at least `0.5%` and `$1M`
 
-Only after Python locks those numbers does `b3iq/default` draft the institutional memo and flag qualitative shifts from EDGAR full-text probes (trailing 12 months vs prior 12 months across internal controls, tariffs/export controls, impairments/litigation, and capital allocation).
+Only after Python locks those numbers does `b3os/default` draft the institutional memo and flag qualitative shifts from EDGAR full-text probes (trailing 12 months vs prior 12 months across internal controls, tariffs/export controls, impairments/litigation, and capital allocation).
 
 ## Local development
 

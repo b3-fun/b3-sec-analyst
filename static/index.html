@@ -64,7 +64,7 @@
       </div>
 
       <div class="history-list" id="history-list" role="list">
-        <div class="empty-history">No saved tear sheets yet. Run a ticker to persist XBRL forensics in SQLite.</div>
+        <div class="empty-history">No saved tear sheets yet.</div>
       </div>
 
       <div class="sidebar-footer mono">
@@ -107,7 +107,7 @@
                   id="ticker-input"
                   name="ticker_or_query"
                   type="text"
-                  placeholder="Enter ticker, company name, or CIK (e.g. NVDA, AAPL, Palantir, 320193)…"
+                  placeholder="Ticker, company name, or CIK (NVDA, AAPL, MSFT, 320193)…"
                   required
                   aria-autocomplete="list"
                   aria-controls="company-suggestions"
@@ -192,23 +192,23 @@
         <!-- Empty Welcome State -->
         <section class="empty-desk" id="empty-desk">
           <div class="empty-desk-inner">
-            <p class="eyebrow mono">B3IQ AUTONOMOUS EQUITY FORENSICS</p>
-            <h2>Audit any US public company from primary SEC XBRL filings.</h2>
+            <p class="eyebrow mono">B3IQ EQUITY FORENSICS</p>
+            <h2>Audit any US public issuer from primary SEC XBRL filings.</h2>
             <p class="empty-copy">
-              Pulls live company facts and filings via <code class="mono">io.b3os/sec-edgar</code>, normalizes currencies with ECB rates via <code class="mono">io.b3os/frankfurter</code>, verifies every ratio inside an isolated <code class="mono">code-interpreter</code> sandbox (<code class="mono">egress: deny</code>), and drafts an evidence-grounded institutional tear sheet.
+              Live EDGAR facts (<code class="mono">sec-edgar</code>), ECB FX (<code class="mono">frankfurter</code>), isolated Python verification (<code class="mono">code-interpreter</code>), and SQLite tear sheets with zero external keys.
             </p>
             <div class="capability-grid">
               <div class="cap-card">
-                <div class="cap-kicker mono">01 · ZERO HALLUCINATED MATH</div>
-                <div class="cap-text">Every growth rate, margin, FCF conversion, Rule-of-40, and Altman Z''-score runs in isolated Python.</div>
+                <div class="cap-kicker mono">01 · SANDBOXED MATH</div>
+                <div class="cap-text">Growth, margins, FCF conversion, Rule-of-40, and Altman Z''-score execute in isolated Python.</div>
               </div>
               <div class="cap-card">
-                <div class="cap-kicker mono">02 · RESTATEMENT &amp; RISK DIFFS</div>
-                <div class="cap-text">Detects comparative XBRL revisions across filings and tracks trailing vs prior 12m risk-factor escalations.</div>
+                <div class="cap-kicker mono">02 · REVISIONS &amp; RISK DIFFS</div>
+                <div class="cap-text">Flags comparative XBRL revisions and trailing vs prior 12m risk-factor escalations.</div>
               </div>
               <div class="cap-card">
-                <div class="cap-kicker mono">03 · SHAREABLE TEAR SHEETS</div>
-                <div class="cap-text">Persists every run in SQLite on a B3IQ Volume, exports clean Markdown, and renders 2x PNG cards via B3IQ Render.</div>
+                <div class="cap-kicker mono">03 · EXPORT &amp; RENDER</div>
+                <div class="cap-text">SQLite WAL persistence, Markdown/JSON export, and 2x tear-sheet PNGs via B3IQ Render.</div>
               </div>
             </div>
           </div>
