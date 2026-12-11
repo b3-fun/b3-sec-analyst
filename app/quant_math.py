@@ -290,8 +290,8 @@ def build_financial_svg_chart(
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
             f'role="img" aria-label="No multi-period XBRL revenue chart data available" class="forensics-chart">'
-            f'<rect width="{w}" height="{h}" rx="8" fill="#0d1328" stroke="#202a4d"/>'
-            f'<text x="{w // 2}" y="{h // 2}" fill="#9496a8" font-family="ui-monospace, monospace" '
+            f'<rect width="{w}" height="{h}" rx="8" fill="#fafafa" stroke="#e4e4e7"/>'
+            f'<text x="{w // 2}" y="{h // 2}" fill="#71717a" font-family="ui-monospace, monospace" '
             f'font-size="13" text-anchor="middle">Insufficient multi-period XBRL revenue facts for chart</text>'
             f"</svg>"
         )
@@ -326,16 +326,16 @@ def build_financial_svg_chart(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
         f'role="img" aria-label="{html_escape(ticker)} revenue and margin trajectory in {html_escape(currency)}" '
         f'class="forensics-chart">',
-        f'<rect width="{w}" height="{h}" rx="8" fill="#0b1022" stroke="#202a4d" stroke-width="1"/>',
-        f'<text x="{pad_l}" y="26" fill="#eceef5" font-family="ui-sans-serif, system-ui, sans-serif" '
+        f'<rect width="{w}" height="{h}" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>',
+        f'<text x="{pad_l}" y="26" fill="#18181b" font-family="ui-sans-serif, system-ui, sans-serif" '
         f'font-size="13" font-weight="600">{html_escape(ticker)} · Revenue ({html_escape(currency)}) &amp; Margin Trajectory</text>',
         # Legend
-        f'<rect x="{w - 314}" y="16" width="10" height="10" rx="2" fill="#2450ff"/>'
-        f'<text x="{w - 299}" y="25" fill="#b6bacb" font-family="ui-monospace, monospace" font-size="11">Revenue</text>'
-        f'<line x1="{w - 228}" y1="21" x2="{w - 210}" y2="21" stroke="#30b878" stroke-width="2.5"/>'
-        f'<text x="{w - 204}" y="25" fill="#b6bacb" font-family="ui-monospace, monospace" font-size="11">Op Margin</text>'
-        f'<line x1="{w - 122}" y1="21" x2="{w - 104}" y2="21" stroke="#d89b38" stroke-width="2.2" stroke-dasharray="4 2"/>'
-        f'<text x="{w - 98}" y="25" fill="#b6bacb" font-family="ui-monospace, monospace" font-size="11">Net Margin</text>',
+        f'<rect x="{w - 314}" y="16" width="10" height="10" rx="2" fill="#306aff"/>'
+        f'<text x="{w - 299}" y="25" fill="#52525b" font-family="ui-monospace, monospace" font-size="11">Revenue</text>'
+        f'<line x1="{w - 228}" y1="21" x2="{w - 210}" y2="21" stroke="#16a34a" stroke-width="2.5"/>'
+        f'<text x="{w - 204}" y="25" fill="#52525b" font-family="ui-monospace, monospace" font-size="11">Op Margin</text>'
+        f'<line x1="{w - 122}" y1="21" x2="{w - 104}" y2="21" stroke="#d97706" stroke-width="2.2" stroke-dasharray="4 2"/>'
+        f'<text x="{w - 98}" y="25" fill="#52525b" font-family="ui-monospace, monospace" font-size="11">Net Margin</text>',
     ]
 
     # Horizontal gridlines + dual axis labels
@@ -347,15 +347,15 @@ def build_financial_svg_chart(
         mv = min_m + frac * (max_m - min_m)
         lines.append(
             f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" '
-            f'stroke="#1c2547" stroke-width="1"/>'
+            f'stroke="#e4e4e7" stroke-width="1"/>'
         )
         lines.append(
-            f'<text x="{pad_l - 8}" y="{gy + 4:.1f}" fill="#8489a3" '
+            f'<text x="{pad_l - 8}" y="{gy + 4:.1f}" fill="#71717a" '
             f'font-family="ui-monospace, monospace" font-size="10.5" text-anchor="end">'
             f"{html_escape(format_compact_money(rv, currency))}</text>"
         )
         lines.append(
-            f'<text x="{w - pad_r + 8}" y="{gy + 4:.1f}" fill="#8489a3" '
+            f'<text x="{w - pad_r + 8}" y="{gy + 4:.1f}" fill="#71717a" '
             f'font-family="ui-monospace, monospace" font-size="10.5" text-anchor="start">'
             f"{mv:.0f}%</text>"
         )
@@ -365,7 +365,7 @@ def build_financial_svg_chart(
         zy = y_margin(0.0)
         lines.append(
             f'<line x1="{pad_l}" y1="{zy:.1f}" x2="{w - pad_r}" y2="{zy:.1f}" '
-            f'stroke="#3a4777" stroke-width="1" stroke-dasharray="3 3"/>'
+            f'stroke="#a1a1aa" stroke-width="1" stroke-dasharray="3 3"/>'
         )
 
     op_points: list[tuple[float, float, float]] = []
@@ -377,32 +377,32 @@ def build_financial_svg_chart(
         by = y_rev(rev)
         bh = max(2.0, pad_t + plot_h - by)
         is_latest = idx == n - 1
-        bar_fill = "#2450ff" if is_latest else "rgba(36, 80, 255, 0.42)"
-        bar_stroke = "#6f8eff" if is_latest else "#2450ff"
+        bar_fill = "#306aff" if is_latest else "rgba(48, 106, 255, 0.28)"
+        bar_stroke = "#1d4ed8" if is_latest else "rgba(48, 106, 255, 0.55)"
         label = str(p.get("label") or p.get("period_end", "")[:4])
 
         lines.append(
             f'<rect x="{cx - bar_w / 2:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" '
-            f'rx="3" fill="{bar_fill}" stroke="{bar_stroke}" stroke-width="1">'
+            f'rx="4" fill="{bar_fill}" stroke="{bar_stroke}" stroke-width="1">'
             f"<title>{html_escape(label)}: {html_escape(format_compact_money(rev, currency))}</title></rect>"
         )
         lines.append(
-            f'<text x="{cx:.1f}" y="{max(pad_t + 10, by - 6):.1f}" fill="#c9d3f5" '
-            f'font-family="ui-monospace, monospace" font-size="10.5" text-anchor="middle">'
+            f'<text x="{cx:.1f}" y="{max(pad_t + 10, by - 6):.1f}" fill="#18181b" '
+            f'font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" text-anchor="middle">'
             f"{html_escape(format_compact_money(rev, currency))}</text>"
         )
         lines.append(
-            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 18:.1f}" fill="#b6bacb" '
+            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 18:.1f}" fill="#52525b" '
             f'font-family="ui-monospace, monospace" font-size="11" text-anchor="middle">'
             f"{html_escape(label)}</text>"
         )
         if p.get("yoy_revenue_growth_pct") is not None:
             g = float(p["yoy_revenue_growth_pct"])
-            g_col = "#30b878" if g >= 0 else "#e25563"
+            g_col = "#16a34a" if g >= 0 else "#dc2626"
             g_txt = f"+{g:.1f}%" if g >= 0 else f"{g:.1f}%"
             lines.append(
                 f'<text x="{cx:.1f}" y="{pad_t + plot_h + 33:.1f}" fill="{g_col}" '
-                f'font-family="ui-monospace, monospace" font-size="9.8" text-anchor="middle">{g_txt}</text>'
+                f'font-family="ui-monospace, monospace" font-size="9.8" font-weight="600" text-anchor="middle">{g_txt}</text>'
             )
 
         if p.get("operating_margin_pct") is not None:
@@ -415,34 +415,34 @@ def build_financial_svg_chart(
     if len(op_points) >= 2:
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in op_points)
         lines.append(
-            f'<polyline fill="none" stroke="#30b878" stroke-width="2.4" stroke-linejoin="round" '
+            f'<polyline fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linejoin="round" '
             f'stroke-linecap="round" points="{pts}"/>'
         )
     for idx, (x, y, val) in enumerate(op_points):
         lines.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="#0b1022" stroke="#30b878" stroke-width="2">'
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="#ffffff" stroke="#16a34a" stroke-width="2">'
             f"<title>Operating Margin: {val:.1f}%</title></circle>"
         )
         if idx == len(op_points) - 1:
             lines.append(
-                f'<text x="{x + 8:.1f}" y="{y - 6:.1f}" fill="#30b878" '
+                f'<text x="{x + 8:.1f}" y="{y - 6:.1f}" fill="#15803d" '
                 f'font-family="ui-monospace, monospace" font-size="10.5" font-weight="600">{val:.1f}%</text>'
             )
 
     if len(net_points) >= 2:
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in net_points)
         lines.append(
-            f'<polyline fill="none" stroke="#d89b38" stroke-width="2.1" stroke-dasharray="5 3" '
+            f'<polyline fill="none" stroke="#d97706" stroke-width="2.1" stroke-dasharray="5 3" '
             f'stroke-linejoin="round" stroke-linecap="round" points="{pts}"/>'
         )
     for idx, (x, y, val) in enumerate(net_points):
         lines.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.6" fill="#0b1022" stroke="#d89b38" stroke-width="2">'
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.6" fill="#ffffff" stroke="#d97706" stroke-width="2">'
             f"<title>Net Margin: {val:.1f}%</title></circle>"
         )
         if idx == len(net_points) - 1:
             lines.append(
-                f'<text x="{x + 8:.1f}" y="{y + 13:.1f}" fill="#d89b38" '
+                f'<text x="{x + 8:.1f}" y="{y + 13:.1f}" fill="#b45309" '
                 f'font-family="ui-monospace, monospace" font-size="10.5">{val:.1f}%</text>'
             )
 
