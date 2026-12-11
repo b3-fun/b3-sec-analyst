@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
 
 from app.b3iq_client import B3IQClient, B3IQError
 from app.config import APP_NAME, APP_VERSION, Settings
@@ -302,7 +302,12 @@ def create_app(
             "format": req_opts.format,
             "theme": req_opts.theme,
             "url": primary.get("url") or shot.get("url"),
-            "expires_at": primary.get("expires_at"),
+            "expires_at": (
+                primary.get("url_expires_at")
+                or primary.get("expires_at")
+                or shot.get("url_expires_at")
+                or shot.get("expires_at")
+            ),
             "width": primary.get("width", 1200),
             "height": primary.get("height", 675),
             "bytes": primary.get("bytes"),
@@ -316,6 +321,8 @@ def create_app(
     @app.delete("/api/analyses/{analysis_id}")
     async def delete_analysis(request: Request, analysis_id: str) -> JSONResponse:
         store: AnalysisStore = request.app.state.store
+        pipeline: ForensicsPipeline = request.app.state.pipeline
+        await pipeline.cancel_analysis(analysis_id)
         deleted = store.delete_analysis(analysis_id)
         if not deleted:
             raise HTTPException(status_code=404, detail=f"Analysis '{analysis_id}' not found.")
@@ -328,6 +335,10 @@ def create_app(
         except (ValueError, KeyError, TypeError, ZeroDivisionError) as exc:
             raise HTTPException(status_code=400, detail=f"Invalid eval input: {exc}") from exc
         return JSONResponse(content=result, headers=NO_CACHE_HEADERS)
+
+    @app.get("/favicon.ico")
+    async def serve_favicon() -> Response:
+        return Response(status_code=204, headers=NO_CACHE_HEADERS)
 
     @app.get("/")
     async def serve_index() -> FileResponse:

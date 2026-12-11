@@ -414,6 +414,12 @@ body {
   outline-offset: 2px;
 }
 
+.chip:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
 .scope-panel {
   min-width: 176px;
   padding: 6px;

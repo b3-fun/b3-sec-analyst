@@ -36,6 +36,8 @@
     flagsExpanded: false,
     flagsTotalCount: 0,
     demoMode: false,
+    isSubmitting: false,
+    startRequestSeq: 0,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -195,6 +197,79 @@
     }
   }
 
+  function setRunControlsBusy(busy) {
+    const isBusy = Boolean(busy);
+    state.isSubmitting = isBusy;
+    els.runBtn.disabled = isBusy;
+    const labelEl = els.runBtn.querySelector(".btn-label");
+    if (labelEl) {
+      labelEl.textContent = isBusy ? "Analyzing…" : "Analyze";
+    }
+    for (const chip of document.querySelectorAll(".chip[data-ticker]")) {
+      chip.disabled = isBusy;
+    }
+  }
+
+  function formatTopbarTitle(analysis) {
+    if (!analysis) return "SEC Analyst";
+    const company = (analysis.payload && analysis.payload.company) || {};
+    const ticker = String(company.ticker || analysis.ticker || "").trim();
+    const rawName = String(company.name || analysis.company_name || "").trim();
+    const displayName = rawName ? formatCompanyName(rawName) : "";
+    if (ticker && displayName) return `${ticker} · ${displayName}`;
+    if (ticker) return ticker;
+    if (displayName) return displayName;
+    const query = String(analysis.query || "").trim();
+    return query ? query.toUpperCase() : "SEC Analyst";
+  }
+
+  function formatVerificationMode(audit) {
+    const mode = String((audit && (audit.verification_mode || audit.execution_mode)) || "").trim();
+    if (mode === "b3iq_code_interpreter") return "B3IQ code-interpreter";
+    if (
+      mode === "sandbox_concurrency_limited" ||
+      mode === "local_fallback" ||
+      (audit && audit.execution_mode === "local_fallback")
+    ) {
+      return "Local fallback (sandbox concurrency limit)";
+    }
+    if (mode === "local_deterministic") return "Local deterministic Python";
+    if (mode === "demo_local") return "Demo offline Python";
+    return mode || "verified";
+  }
+
+  async function parseJsonSafe(res) {
+    const text = await res.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function extractHttpError(res) {
+    const data = await parseJsonSafe(res);
+    if (data && typeof data === "object") {
+      if (data.error && typeof data.error === "object" && data.error.detail) {
+        return String(data.error.detail);
+      }
+      if (data.error && typeof data.error === "object" && data.error.message) {
+        return String(data.error.message);
+      }
+      if (typeof data.detail === "string" && data.detail) {
+        return data.detail;
+      }
+      if (Array.isArray(data.detail) && data.detail.length) {
+        return data.detail.map((d) => d.msg || JSON.stringify(d)).join("; ");
+      }
+      if (typeof data.message === "string" && data.message) {
+        return data.message;
+      }
+    }
+    return `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`;
+  }
+
   function closeMenus() {
     for (const menu of document.querySelectorAll("details.b3-menu[open]")) {
       menu.removeAttribute("open");
@@ -324,7 +399,19 @@
   async function checkHealth() {
     try {
       const res = await fetch("./healthz", { cache: "no-store" });
-      const data = await res.json();
+      if (!res.ok) {
+        if (!state.eventSource) {
+          setDeskStatus("error", "Degraded");
+        }
+        return;
+      }
+      const data = await parseJsonSafe(res);
+      if (!data || typeof data !== "object") {
+        if (!state.eventSource) {
+          setDeskStatus("error", "Degraded");
+        }
+        return;
+      }
       state.demoMode = Boolean(data.demo_mode);
       if (!state.eventSource) {
         if (data.ok || data.demo_mode) {
@@ -345,7 +432,8 @@
     try {
       const res = await fetch("./api/analyses?limit=60", { cache: "no-store" });
       if (!res.ok) return [];
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
+      if (!data || typeof data !== "object") return [];
       state.analyses = Array.isArray(data.analyses) ? data.analyses : [];
       renderHistory();
       return state.analyses;
@@ -420,7 +508,11 @@
         hideSuggestions();
         return;
       }
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
+      if (!data || typeof data !== "object") {
+        hideSuggestions();
+        return;
+      }
       const companies = (data.companies || []).slice(0, 7);
       if (!companies.length) {
         hideSuggestions();
@@ -527,27 +619,28 @@
   function subscribeToStream(analysisId) {
     closeEventSource();
     resetTraceUI({ showPanel: true });
+    setRunControlsBusy(true);
     setDeskStatus("brand", "Analyzing…");
     let finalized = false;
 
     const finalizeCompleted = async () => {
-      if (finalized) return;
+      if (finalized || state.activeId !== analysisId) return;
       finalized = true;
       setTraceStatus("done");
-      els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Analyze";
+      setRunControlsBusy(false);
       closeEventSource();
       syncIdleStatus();
       await loadHistory();
-      await openAnalysis(analysisId);
+      if (state.activeId === analysisId) {
+        await openAnalysis(analysisId);
+      }
     };
 
     const finalizeFailed = async (errObj, fallbackMsg) => {
-      if (finalized) return;
+      if (finalized || state.activeId !== analysisId) return;
       finalized = true;
       setTraceStatus("failed");
-      els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Analyze";
+      setRunControlsBusy(false);
       const err = errObj || {};
       showError(
         `Forensics error (${err.code || "upstream_error"})`,
@@ -562,9 +655,16 @@
     state.eventSource = es;
 
     const handleEvent = (raw) => {
+      if (state.activeId !== analysisId) return;
       try {
         const ev = JSON.parse(raw.data);
         appendTraceEvent(ev);
+        if (ev.stage === "resolve" && ev.data && (ev.data.ticker || ev.data.name)) {
+          els.topbarTitle.textContent = formatTopbarTitle({
+            ticker: ev.data.ticker,
+            company_name: ev.data.name,
+          });
+        }
       } catch (_) {
         // ignore malformed frame
       }
@@ -594,8 +694,7 @@
 
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED && finalized) {
-        els.runBtn.disabled = false;
-        els.runBtn.querySelector(".btn-label").textContent = "Analyze";
+        setRunControlsBusy(false);
       }
     };
 
@@ -604,7 +703,9 @@
       try {
         const res = await fetch(`./api/analyses/${encodeURIComponent(analysisId)}`, { cache: "no-store" });
         if (!res.ok) return;
-        const analysis = await res.json();
+        const analysis = await parseJsonSafe(res);
+        if (!analysis || typeof analysis !== "object" || state.activeId !== analysisId) return;
+        els.topbarTitle.textContent = formatTopbarTitle(analysis);
         (analysis.events || []).forEach(appendTraceEvent);
         if (analysis.status === "completed") {
           await finalizeCompleted();
@@ -620,6 +721,7 @@
   // Launch analysis
   async function startAnalysis(e) {
     if (e) e.preventDefault();
+    if (state.isSubmitting || els.runBtn.disabled) return;
     clearError();
     hideSuggestions();
     closeMenus();
@@ -630,9 +732,9 @@
     const forms = Array.from(els.form.querySelectorAll('input[name="forms"]:checked')).map((el) => el.value);
     const currency = els.currencySelect.value || "USD";
     const runPython = els.sandboxCheckbox ? els.sandboxCheckbox.checked : true;
+    const reqSeq = ++state.startRequestSeq;
 
-    els.runBtn.disabled = true;
-    els.runBtn.querySelector(".btn-label").textContent = "Analyzing…";
+    setRunControlsBusy(true);
     els.emptyDesk.hidden = true;
     els.tearSheet.hidden = true;
 
@@ -647,37 +749,71 @@
           run_python_forensics: runPython,
         }),
       });
-      const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || (data.error && data.error.detail) || `HTTP ${res.status}`);
+        throw new Error(await extractHttpError(res));
+      }
+      const data = await parseJsonSafe(res);
+      if (!data || typeof data !== "object" || !data.id) {
+        throw new Error("Server returned an unexpected response.");
+      }
+      if (reqSeq !== state.startRequestSeq) {
+        await loadHistory();
+        return;
       }
       state.activeId = data.id;
-      els.topbarTitle.textContent = query.toUpperCase();
+      state.activeAnalysis = data;
+      els.topbarTitle.textContent = formatTopbarTitle(data);
       await loadHistory();
-      subscribeToStream(data.id);
+      if (reqSeq === state.startRequestSeq && state.activeId === data.id) {
+        subscribeToStream(data.id);
+      }
     } catch (err) {
-      els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Analyze";
+      if (reqSeq !== state.startRequestSeq) return;
+      setRunControlsBusy(false);
       syncIdleStatus();
+      if (state.activeAnalysis && state.activeAnalysis.status === "completed") {
+        els.tearSheet.hidden = false;
+        els.emptyDesk.hidden = true;
+      } else if (state.activeAnalysis && state.activeAnalysis.status === "failed") {
+        els.tracePanel.hidden = false;
+        els.tearSheet.hidden = true;
+        els.emptyDesk.hidden = true;
+      } else {
+        els.tearSheet.hidden = true;
+        els.emptyDesk.hidden = false;
+      }
       showError("Could not start analysis", err.message || String(err));
     }
   }
 
   // Open & Render Complete Tear Sheet
   async function openAnalysis(analysisId) {
+    state.startRequestSeq += 1;
     clearError();
     closeEventSource();
+    setRunControlsBusy(false);
     closeMenus();
     state.activeId = analysisId;
     state.flagsExpanded = false;
+    const cachedSummary = state.analyses.find((a) => a.id === analysisId);
+    if (cachedSummary) {
+      els.topbarTitle.textContent = formatTopbarTitle(cachedSummary);
+    }
     renderHistory();
     closeMobileSidebar();
 
     try {
       const res = await fetch(`./api/analyses/${encodeURIComponent(analysisId)}`, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const analysis = await res.json();
+      if (!res.ok) {
+        throw new Error(await extractHttpError(res));
+      }
+      const analysis = await parseJsonSafe(res);
+      if (!analysis || typeof analysis !== "object") {
+        throw new Error("Server returned an unexpected response.");
+      }
+      if (state.activeId !== analysisId) return;
       state.activeAnalysis = analysis;
+      els.topbarTitle.textContent = formatTopbarTitle(analysis);
 
       if (analysis.status === "queued" || analysis.status === "running") {
         els.emptyDesk.hidden = true;
@@ -713,6 +849,7 @@
       renderTearSheet(analysis);
       syncTraceToggleUI();
     } catch (err) {
+      if (state.activeId !== analysisId) return;
       showError("Failed to load tear sheet", err.message || String(err));
     }
   }
@@ -740,10 +877,15 @@
     const firstAnnual = periods.length ? periods[0] : null;
     const latest10k = filings.find((f) => /^10-K/i.test(String(f.form || ""))) || filings[0] || null;
 
+    const audit = p.audit_log || {};
+    const isLocalFallback =
+      audit.execution_mode === "local_fallback" ||
+      audit.verification_mode === "sandbox_concurrency_limited";
+
     els.emptyDesk.hidden = true;
     els.tearSheet.hidden = false;
 
-    els.topbarTitle.textContent = `${ticker} · ${displayName}`;
+    els.topbarTitle.textContent = formatTopbarTitle(analysis);
     els.sheetTicker.textContent = ticker;
     els.sheetCompanyName.textContent = displayName;
     els.sheetVerdict.dataset.tone = vm.tone;
@@ -758,6 +900,7 @@
     const metaParts = [
       `CIK ${company.cik || analysis.cik || "—"}`,
       filingSummary || null,
+      isLocalFallback ? "Local fallback (sandbox busy)" : null,
       durationPart,
     ].filter(Boolean);
     els.sheetMeta.textContent = metaParts.join(" · ");
@@ -1052,12 +1195,16 @@
     const audit = p.audit_log || {};
     const tags = p.tags_used || {};
 
-    els.auditMetaLine.textContent = `${audit.execution_mode || "verified"} · egress ${audit.egress_policy || "deny"}`;
+    const isLocalFallback =
+      audit.execution_mode === "local_fallback" ||
+      audit.verification_mode === "sandbox_concurrency_limited";
+
+    els.auditMetaLine.textContent = `${formatVerificationMode(audit)} · egress ${audit.egress_policy || "deny"}`;
     els.auditBadges.innerHTML = [
-      ["Sandbox ID", audit.sandbox_id || "local"],
+      ["Sandbox ID", audit.sandbox_id || (isLocalFallback ? "local fallback (quota)" : "local")],
       ["Egress", audit.egress_policy || "deny"],
       ["Duration", audit.duration_ms ? `${audit.duration_ms} ms` : "—"],
-      ["Cleanup", audit.sandbox_deleted ? "Deleted" : "Pending"],
+      ["Cleanup", audit.sandbox_id ? (audit.sandbox_deleted ? "Deleted" : "Pending") : "N/A (local)"],
     ]
       .map(
         ([k, v]) =>
@@ -1099,10 +1246,12 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ format: "png", theme }),
       });
-      const data = await res.json();
       if (!res.ok) {
-        const msg = (data.error && data.error.detail) || data.detail || `HTTP ${res.status}`;
-        throw new Error(msg);
+        throw new Error(await extractHttpError(res));
+      }
+      const data = await parseJsonSafe(res);
+      if (!data || typeof data !== "object") {
+        throw new Error("Server returned an unexpected response.");
       }
       const card = data.render_card || {};
       if (card.url) {
@@ -1183,7 +1332,9 @@
   });
 
   els.newAnalysisBtn.addEventListener("click", () => {
+    state.startRequestSeq += 1;
     closeEventSource();
+    setRunControlsBusy(false);
     closeMenus();
     state.activeId = null;
     state.activeAnalysis = null;
@@ -1208,6 +1359,7 @@
 
   for (const chip of document.querySelectorAll(".chip[data-ticker]")) {
     chip.addEventListener("click", () => {
+      if (chip.disabled || state.isSubmitting || els.runBtn.disabled) return;
       els.tickerInput.value = chip.dataset.ticker || "";
       startAnalysis();
     });
@@ -1268,14 +1420,22 @@
     if (choice !== "delete" || !targetId) return;
 
     try {
-      await fetch(`./api/analyses/${encodeURIComponent(targetId)}`, { method: "DELETE" });
+      const res = await fetch(`./api/analyses/${encodeURIComponent(targetId)}`, { method: "DELETE" });
+      if (!res.ok) {
+        throw new Error(await extractHttpError(res));
+      }
       if (state.activeId === targetId) {
+        state.startRequestSeq += 1;
+        closeEventSource();
+        setRunControlsBusy(false);
         state.activeId = null;
         state.activeAnalysis = null;
         els.topbarTitle.textContent = "SEC Analyst";
         els.tearSheet.hidden = true;
         els.tracePanel.hidden = true;
         els.emptyDesk.hidden = false;
+        syncIdleStatus();
+        clearError();
       }
       await loadHistory();
     } catch (err) {

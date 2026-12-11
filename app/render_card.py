@@ -77,7 +77,12 @@ def build_tear_sheet_card_html(analysis: dict[str, Any], *, theme: str = "dark")
     verified_badge = (
         f"PYTHON SANDBOX VERIFIED · {audit.get('sandbox_id', 'code-interpreter')}"
         if audit.get("verified_in_sandbox")
-        else f"DETERMINISTIC PYTHON · {audit.get('execution_mode', 'verified')}"
+        else (
+            "LOCAL PYTHON FALLBACK · SANDBOX CONCURRENCY LIMIT"
+            if audit.get("execution_mode") == "local_fallback"
+            or audit.get("verification_mode") == "sandbox_concurrency_limited"
+            else f"DETERMINISTIC PYTHON · {audit.get('execution_mode', 'verified')}"
+        )
     )
 
     return f"""<!doctype html>

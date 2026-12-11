@@ -81,6 +81,48 @@ class AnalysisStore:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
         self._conn = conn
+        self.recover_interrupted_analyses()
+
+    def recover_interrupted_analyses(self) -> int:
+        """Mark any leftover queued/running analyses from a crashed process as failed."""
+        now = utc_now_iso()
+        err_obj = {
+            "status": 503,
+            "code": "server_restart",
+            "detail": "Interrupted by server restart",
+            "message": "Interrupted by server restart",
+        }
+        err_json = json.dumps(err_obj)
+        event_data_json = json.dumps({"error": err_obj})
+        with self._lock:
+            conn = self._require_conn()
+            rows = conn.execute(
+                "SELECT id FROM analyses WHERE status IN ('queued', 'running')"
+            ).fetchall()
+            if not rows:
+                return 0
+            cursor = conn.execute(
+                """
+                UPDATE analyses
+                SET status = 'failed',
+                    error_json = ?,
+                    updated_at = ?,
+                    completed_at = COALESCE(completed_at, ?)
+                WHERE status IN ('queued', 'running')
+                """,
+                (err_json, now, now),
+            )
+            for row in rows:
+                conn.execute(
+                    """
+                    INSERT INTO analysis_events (
+                        analysis_id, event_type, stage, message, data_json, created_at
+                    ) VALUES (?, 'failed', 'error', ?, ?, ?)
+                    """,
+                    (row["id"], "Interrupted by server restart", event_data_json, now),
+                )
+            conn.commit()
+            return cursor.rowcount
 
     def _require_conn(self) -> sqlite3.Connection:
         if self._conn is None:

@@ -2,15 +2,24 @@
 
 **Autonomous 10-K, 10-Q, and 8-K forensics desk on B3IQ.** Enter any US ticker or CIK (`NVDA`, `AAPL`, `MSFT`, `PLTR`) to pull primary SEC EDGAR XBRL filings, verify every financial ratio and SVG chart inside an isolated `code-interpreter` microVM (`egress: deny`), convert currencies via ECB FX, and persist tear sheets to SQLite.
 
-<a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-sec-analyst">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
-    <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
-  </picture>
-</a>
+<p>
+  <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-sec-analyst">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./assets/deploy-on-b3iq-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="./assets/deploy-on-b3iq-light.svg">
+      <img alt="Deploy on B3IQ" src="./assets/deploy-on-b3iq-dark.svg" height="38">
+    </picture>
+  </a>&nbsp;
+  <a href="https://sec-analyst.b3iq.app">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./assets/try-live-demo-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="./assets/try-live-demo-light.svg">
+      <img alt="Try Live Demo" src="./assets/try-live-demo-dark.svg" height="38">
+    </picture>
+  </a>
+</p>
 
-<br/>
+> **Try it live:** [sec-analyst.b3iq.app](https://sec-analyst.b3iq.app) · **Browse all templates:** [b3iq.org/platform/templates](https://b3iq.org/platform/templates)
 
 ![SEC Financial Forensics Analyst live on B3IQ — NVIDIA CORP tear sheet](./assets/preview.png)
 

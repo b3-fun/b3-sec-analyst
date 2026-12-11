@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import sqlite3
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -48,6 +49,13 @@ class EventBroker:
         for queue in list(self._subscribers.get(analysis_id, ())):
             try:
                 queue.put_nowait(event)
+            except asyncio.QueueFull:
+                pass
+
+    def close(self, analysis_id: str) -> None:
+        for queue in list(self._subscribers.get(analysis_id, ())):
+            try:
+                queue.put_nowait({"event_type": "_closed"})
             except asyncio.QueueFull:
                 pass
 
@@ -217,12 +225,15 @@ class ForensicsPipeline:
         settings: Settings,
         store: AnalysisStore,
         client: B3IQClient,
+        *,
+        max_concurrent_analyses: int = 2,
     ) -> None:
         self.settings = settings
         self.store = store
         self.client = client
         self.broker = EventBroker()
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._analysis_semaphore = asyncio.Semaphore(max(1, int(max_concurrent_analyses)))
 
     def _emit(
         self,
@@ -232,14 +243,18 @@ class ForensicsPipeline:
         stage: str,
         message: str,
         data: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        event = self.store.append_event(
-            analysis_id,
-            event_type=event_type,
-            stage=stage,
-            message=message,
-            data=data,
-        )
+    ) -> dict[str, Any] | None:
+        try:
+            event = self.store.append_event(
+                analysis_id,
+                event_type=event_type,
+                stage=stage,
+                message=message,
+                data=data,
+            )
+        except sqlite3.IntegrityError:
+            # Analysis row was deleted mid-run; skip event persistence cleanly.
+            return None
         self.broker.publish(analysis_id, event)
         return event
 
@@ -263,8 +278,28 @@ class ForensicsPipeline:
             name=f"sec-forensics-{analysis_id}",
         )
         self._tasks[analysis_id] = task
-        task.add_done_callback(lambda _: self._tasks.pop(analysis_id, None))
+
+        def _cleanup_task(done_task: asyncio.Task[None]) -> None:
+            if self._tasks.get(analysis_id) is done_task:
+                self._tasks.pop(analysis_id, None)
+
+        task.add_done_callback(_cleanup_task)
         return task
+
+    async def cancel_analysis(self, analysis_id: str) -> bool:
+        task = self._tasks.pop(analysis_id, None)
+        cancelled = False
+        if task is not None and not task.done():
+            task.cancel()
+            cancelled = True
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+        self.broker.close(analysis_id)
+        return cancelled
 
     async def cancel_all(self) -> None:
         tasks = list(self._tasks.values())
@@ -287,7 +322,7 @@ class ForensicsPipeline:
                     return
 
             current = self.store.get_analysis(analysis_id)
-            if current and current["status"] in {"completed", "failed"}:
+            if current is None or current["status"] in {"completed", "failed"}:
                 return
 
             while True:
@@ -297,13 +332,18 @@ class ForensicsPipeline:
                     # Heartbeat keeps SSE connections open across reverse proxies
                     yield ": keepalive\n\n"
                     current = self.store.get_analysis(analysis_id)
-                    if current and current["status"] in {"completed", "failed"}:
+                    if current is None:
+                        return
+                    if current["status"] in {"completed", "failed"}:
                         # Flush any final events that raced before exiting
                         for missed in self.store.list_events(analysis_id, after_seq=last_seq):
                             last_seq = max(last_seq, int(missed["seq"]))
                             yield self._format_sse(missed)
                         return
                     continue
+
+                if ev.get("event_type") == "_closed":
+                    return
 
                 seq = int(ev.get("seq") or 0)
                 if seq <= last_seq:
@@ -394,6 +434,7 @@ class ForensicsPipeline:
             display_stdout = run_res.stdout.split("<<<FORENSICS_JSON_START>>>", 1)[0].strip()
             audit_log = {
                 "execution_mode": "b3iq_code_interpreter",
+                "verification_mode": "b3iq_code_interpreter",
                 "verified_in_sandbox": True,
                 "sandbox_id": sandbox_id,
                 "egress_policy": "deny",
@@ -405,12 +446,60 @@ class ForensicsPipeline:
                 "sandbox_deleted": False,
             }
             return parsed, audit_log
+        except B3IQError as exc:
+            is_concurrency_limited = not sandbox_id and (
+                exc.status == 429
+                or exc.code in {
+                    "concurrency_limited",
+                    "sandbox_concurrency_limited",
+                    "rate_limited",
+                    "too_many_requests",
+                }
+            )
+            if not is_concurrency_limited:
+                raise
+
+            self._emit(
+                analysis_id,
+                event_type="progress",
+                stage="python_sandbox",
+                message=(
+                    f"B3IQ sandbox concurrency limit reached ({exc.code}); "
+                    "falling back to local deterministic Python verification for exact XBRL math."
+                ),
+                data={
+                    "execution_mode": "local_fallback",
+                    "verification_mode": "sandbox_concurrency_limited",
+                    "fallback_reason": "sandbox_concurrency_limited",
+                    "upstream_error": exc.to_dict(),
+                },
+            )
+            t_local = time.perf_counter()
+            parsed = run_forensics_computation(raw_input)
+            audit_log = {
+                "execution_mode": "local_fallback",
+                "verification_mode": "sandbox_concurrency_limited",
+                "fallback_reason": "sandbox_concurrency_limited",
+                "verified_in_sandbox": False,
+                "sandbox_id": None,
+                "egress_policy": "in_process_fallback",
+                "duration_ms": round((time.perf_counter() - t_local) * 1000.0, 2),
+                "stdout": (
+                    f"[local_fallback / sandbox_concurrency_limited] Verified "
+                    f"{raw_input.get('ticker', '')} across {len(parsed.get('periods') or [])} "
+                    "annual periods using deterministic XBRL math."
+                ),
+                "stderr": f"B3IQ sandbox concurrency limit reached ({exc.code}, HTTP {exc.status}): {exc.detail}",
+                "script_source": script_source,
+                "sandbox_deleted": True,
+            }
+            return parsed, audit_log
         finally:
             if sandbox_id:
                 try:
                     await self.client.delete_sandbox(sandbox_id)
                     sandbox_deleted = True
-                except B3IQError:
+                except (B3IQError, asyncio.CancelledError):
                     sandbox_deleted = False
                 if audit_log is not None:
                     audit_log["sandbox_deleted"] = sandbox_deleted
@@ -487,353 +576,33 @@ class ForensicsPipeline:
         currency: str,
         run_python_forensics: bool,
     ) -> None:
-        started_total = time.perf_counter()
-        self.store.update_status(analysis_id, status="running")
-        self._emit(
-            analysis_id,
-            event_type="stage",
-            stage="resolve",
-            message=f"Resolving SEC EDGAR filer for '{query}'…",
-            data={"query": query, "forms": forms, "currency": currency},
-        )
-
         try:
-            # --- DEMO MODE (explicitly enabled ONLY via DEMO_MODE=1) ---
-            if self.settings.demo_mode:
-                await asyncio.sleep(0.05)
-                demo = demo_lookup_company(query)
-                profile = {k: v for k, v in demo.items() if k not in {"concepts", "filings", "risk_shifts"}}
-                self.store.update_status(
-                    analysis_id,
-                    status="running",
-                    cik=profile["cik"],
-                    ticker=profile["ticker"],
-                    company_name=profile["name"],
-                )
+            if self._analysis_semaphore.locked():
                 self._emit(
                     analysis_id,
                     event_type="progress",
                     stage="resolve",
-                    message=f"[DEMO MODE] Resolved {profile['name']} ({profile['ticker']}, CIK {profile['cik']}).",
-                    data={"cik": profile["cik"], "ticker": profile["ticker"], "demo_mode": True},
-                )
-                fx_rate = DEMO_FX_RATES.get(currency.upper(), 1.0)
-                fx_info = {
-                    "base": "USD",
-                    "target": currency.upper(),
-                    "rate": fx_rate,
-                    "date": "2026-10-23",
-                    "rates": DEMO_FX_RATES,
-                    "source": "demo_offline",
-                }
-                raw_input = {
-                    "ticker": profile["ticker"],
-                    "currency": currency.upper(),
-                    "fx_rate": fx_rate,
-                    "fx_date": fx_info["date"],
-                    "concepts": demo["concepts"],
-                }
-                quant = run_forensics_computation(raw_input)
-                audit_log = {
-                    "execution_mode": "demo_local",
-                    "verified_in_sandbox": False,
-                    "sandbox_id": None,
-                    "egress_policy": "offline_demo",
-                    "duration_ms": 12.0,
-                    "stdout": f"[DEMO MODE] Deterministic Python computation for {profile['ticker']} ({len(quant['periods'])} FY periods).",
-                    "stderr": "",
-                    "script_source": build_sandbox_verification_script(),
-                    "sandbox_deleted": True,
-                }
-                memo = _build_demo_memo(profile, quant, demo["risk_shifts"])
-                filings = demo["filings"]
-                risk_shifts = demo["risk_shifts"]
-                ir_excerpts: list[dict[str, Any]] = []
-                concept_log: list[dict[str, Any]] = [
-                    {"metric": m, "tag": f"{c['taxonomy']}:{c['tag']}", "fact_count": len(c["facts"]), "status": "demo"}
-                    for m, c in demo["concepts"].items()
-                ]
-            else:
-                # 1. Resolve company profile via io.b3os/sec-edgar
-                profile = await resolve_company_profile(self.client, query)
-                self.store.update_status(
-                    analysis_id,
-                    status="running",
-                    cik=profile["cik"],
-                    ticker=profile["ticker"],
-                    company_name=profile["name"],
-                )
-                self._emit(
-                    analysis_id,
-                    event_type="progress",
-                    stage="resolve",
-                    message=(
-                        f"Resolved {profile['name']} ({profile['ticker']}) · CIK {profile['cik']} "
-                        f"· SIC {profile.get('sic') or 'N/A'} ({profile.get('sic_description') or 'Operating company'})."
-                    ),
-                    data={
-                        "cik": profile["cik"],
-                        "ticker": profile["ticker"],
-                        "name": profile["name"],
-                        "duration_ms": profile.get("duration_ms"),
-                    },
+                    message="Queued behind active forensics runs (max 2 concurrent analyses)…",
+                    data={"queued": True},
                 )
 
-                # 2. Fetch XBRL financial concepts + ECB FX normalization in parallel
-                self._emit(
-                    analysis_id,
-                    event_type="stage",
-                    stage="xbrl_fx",
-                    message=(
-                        f"Pulling XBRL us-gaap/dei financial series for CIK {profile['cik']}"
-                        + (f" and ECB USD→{currency} FX rate…" if currency != "USD" else "…")
-                    ),
-                    data={"cik": profile["cik"], "currency": currency},
+            async with self._analysis_semaphore:
+                await self._run_analysis_locked(
+                    analysis_id=analysis_id,
+                    query=query,
+                    forms=forms,
+                    currency=currency,
+                    run_python_forensics=run_python_forensics,
                 )
-                (concepts, concept_log), fx_info = await asyncio.gather(
-                    fetch_xbrl_concepts(self.client, profile["cik"]),
-                    fetch_fx_rates(self.client, currency),
-                )
-
-                if not concepts:
-                    raise B3IQError(
-                        status=404,
-                        code="xbrl_concepts_empty",
-                        detail=(
-                            f"SEC EDGAR returned no structured XBRL financial concepts for "
-                            f"{profile['name']} (CIK {profile['cik']})."
-                        ),
-                        endpoint="/v1/actions/call",
-                    )
-
-                self._emit(
-                    analysis_id,
-                    event_type="progress",
-                    stage="xbrl_fx",
-                    message=(
-                        f"Extracted {len(concepts)} XBRL concept series"
-                        + (
-                            f"; ECB FX rate 1 USD = {fx_info['rate']:.4f} {currency} ({fx_info['date']})."
-                            if currency != "USD"
-                            else " in native USD."
-                        )
-                    ),
-                    data={"concepts_loaded": sorted(concepts.keys()), "fx": fx_info},
-                )
-
-                # 3. Filings timeline, footnote/risk-factor shift probes, and B3IQ Browsers IR excerpts
-                self._emit(
-                    analysis_id,
-                    event_type="stage",
-                    stage="filings_ir",
-                    message=f"Scanning {', '.join(forms)} filings for risk-factor shifts and recent IR releases…",
-                    data={"forms": forms},
-                )
-                (filings, risk_shifts), ir_excerpts = await asyncio.gather(
-                    fetch_filings_and_risk_shifts(
-                        self.client,
-                        profile["cik"],
-                        forms,
-                        profile.get("recent_filings") or [],
-                    ),
-                    self._fetch_ir_coverage(analysis_id, profile["name"], profile["ticker"]),
-                )
-                self._emit(
-                    analysis_id,
-                    event_type="progress",
-                    stage="filings_ir",
-                    message=(
-                        f"Indexed {len(filings)} SEC filings, {len(risk_shifts)} risk-topic comparisons, "
-                        f"and {len(ir_excerpts)} Browsers IR excerpt(s)."
-                    ),
-                    data={"filings_count": len(filings), "ir_count": len(ir_excerpts)},
-                )
-
-                # 4. Exact Python financial forensics & SVG chart (isolated code-interpreter sandbox by default)
-                raw_input = {
-                    "ticker": profile["ticker"],
-                    "currency": currency.upper(),
-                    "fx_rate": fx_info["rate"],
-                    "fx_date": fx_info["date"],
-                    "concepts": concepts,
-                }
-                if run_python_forensics:
-                    quant, audit_log = await self._run_sandbox_verification(analysis_id, raw_input)
-                else:
-                    self._emit(
-                        analysis_id,
-                        event_type="stage",
-                        stage="python_sandbox",
-                        message="Computing verified XBRL metrics and SVG chart in local deterministic Python mode…",
-                        data={"execution_mode": "local_deterministic"},
-                    )
-                    t0 = time.perf_counter()
-                    quant = run_forensics_computation(raw_input)
-                    audit_log = {
-                        "execution_mode": "local_deterministic",
-                        "verified_in_sandbox": False,
-                        "sandbox_id": None,
-                        "egress_policy": "in_process",
-                        "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
-                        "stdout": (
-                            f"[local deterministic] Verified {profile['ticker']} across "
-                            f"{len(quant['periods'])} annual periods."
-                        ),
-                        "stderr": "",
-                        "script_source": build_sandbox_verification_script(),
-                        "sandbox_deleted": True,
-                    }
-
-                kpis = quant["kpis"]
-                self._emit(
-                    analysis_id,
-                    event_type="progress",
-                    stage="python_sandbox",
-                    message=(
-                        f"Verified {len(quant['periods'])} fiscal years · Revenue "
-                        f"{format_compact_money(kpis.get('revenue_display'), currency)} · "
-                        f"Op Margin {kpis.get('operating_margin_pct')}% · "
-                        f"{len(quant['programmatic_flags'])} quantitative check(s)."
-                    ),
-                    data={"kpis": kpis, "verified_in_sandbox": audit_log["verified_in_sandbox"]},
-                )
-
-                # 5. Institutional Forensics Memo grounded strictly in verified metrics
-                self._emit(
-                    analysis_id,
-                    event_type="stage",
-                    stage="synthesis",
-                    message=f"Synthesizing institutional forensics memo via {self.settings.b3iq_model}…",
-                    data={"model": self.settings.b3iq_model},
-                )
-                messages = _build_synthesis_messages(profile, quant, filings, risk_shifts, ir_excerpts)
-                chat = await self.client.chat_completion(messages, temperature=0.15, max_tokens=2200)
-                parsed_memo = _extract_json_block(chat.content)
-                if parsed_memo:
-                    verdict_raw = str(parsed_memo.get("verdict") or "").upper()
-                    verdict = (
-                        verdict_raw
-                        if verdict_raw in {"CLEAN", "WATCH", "ELEVATED_RISK"}
-                        else _derive_default_verdict(quant["programmatic_flags"])
-                    )
-                    memo = {
-                        "verdict": verdict,
-                        "executive_summary": str(parsed_memo.get("executive_summary") or "").strip(),
-                        "memo_markdown": str(parsed_memo.get("memo_markdown") or chat.content).strip(),
-                        "additional_flags": parsed_memo.get("additional_flags")
-                        if isinstance(parsed_memo.get("additional_flags"), list)
-                        else [],
-                        "model": chat.model,
-                        "usage": chat.usage,
-                        "duration_ms": chat.duration_ms,
-                    }
-                else:
-                    memo = {
-                        "verdict": _derive_default_verdict(quant["programmatic_flags"]),
-                        "executive_summary": (chat.content.splitlines()[0] if chat.content else "")[:320],
-                        "memo_markdown": chat.content,
-                        "additional_flags": [],
-                        "model": chat.model,
-                        "usage": chat.usage,
-                        "duration_ms": chat.duration_ms,
-                    }
-
-            # Merge programmatic Python flags + LLM filing flags (avoid duplicate titles)
-            merged_flags: list[dict[str, Any]] = list(quant.get("programmatic_flags") or [])
-            seen_titles = {str(f.get("title") or "").lower() for f in merged_flags}
-            for raw_flag in memo.get("additional_flags") or []:
-                if not isinstance(raw_flag, dict):
-                    continue
-                title = str(raw_flag.get("title") or "").strip()
-                if not title or title.lower() in seen_titles:
-                    continue
-                seen_titles.add(title.lower())
-                sev = str(raw_flag.get("severity") or "low").lower()
-                if sev not in {"high", "medium", "low", "info"}:
-                    sev = "low"
-                merged_flags.append(
-                    {
-                        "severity": sev,
-                        "category": str(raw_flag.get("category") or "Filing Forensics"),
-                        "title": title,
-                        "evidence": str(raw_flag.get("evidence") or ""),
-                        "metric_ref": str(raw_flag.get("metric_ref") or "SEC Filing"),
-                        "source": "llm_filing_review",
-                    }
-                )
-
-            non_info_flags = [f for f in merged_flags if f.get("severity") != "info"]
-            total_ms = round((time.perf_counter() - started_total) * 1000.0, 2)
-
-            payload = {
-                "company": {
-                    "cik": profile["cik"],
-                    "name": profile["name"],
-                    "ticker": profile["ticker"],
-                    "tickers": profile.get("tickers") or [profile["ticker"]],
-                    "exchanges": profile.get("exchanges") or [],
-                    "sic": profile.get("sic"),
-                    "sic_description": profile.get("sic_description"),
-                    "category": profile.get("category"),
-                    "fiscal_year_end": profile.get("fiscal_year_end"),
-                    "state_of_incorporation": profile.get("state_of_incorporation"),
-                    "business_address": profile.get("business_address"),
-                    "former_names": profile.get("former_names") or [],
-                },
-                "fx": fx_info,
-                "kpis": quant["kpis"],
-                "periods": quant["periods"],
-                "quarterly_revenue": quant.get("quarterly_revenue") or [],
-                "tags_used": quant.get("tags_used") or {},
-                "restatements": quant.get("restatements") or [],
-                "svg_chart": quant["svg_chart"],
-                "red_flags": merged_flags,
-                "risk_shifts": risk_shifts,
-                "filings": filings,
-                "ir_excerpts": ir_excerpts,
-                "memo": {
-                    "verdict": memo["verdict"],
-                    "executive_summary": memo["executive_summary"],
-                    "markdown": memo["memo_markdown"],
-                    "model": memo.get("model"),
-                    "usage": memo.get("usage") or {},
-                },
-                "audit_log": audit_log,
-                "concept_fetch_log": concept_log,
-                "timing": {"total_ms": total_ms},
-                "demo_mode": self.settings.demo_mode,
-            }
-
-            self.store.save_completed_analysis(
-                analysis_id,
-                cik=profile["cik"],
-                ticker=profile["ticker"],
-                company_name=profile["name"],
-                verdict=memo["verdict"],
-                executive_summary=memo["executive_summary"],
-                kpis=quant["kpis"],
-                red_flag_count=len(non_info_flags),
-                payload=payload,
-            )
-
-            self._emit(
-                analysis_id,
-                event_type="completed",
-                stage="persist",
-                message=f"Tear sheet saved for {profile['ticker']} ({memo['verdict']}) in {total_ms / 1000.0:.1f}s.",
-                data={
-                    "analysis_id": analysis_id,
-                    "ticker": profile["ticker"],
-                    "verdict": memo["verdict"],
-                    "total_ms": total_ms,
-                },
-            )
         except asyncio.CancelledError:
-            self.store.update_status(
-                analysis_id,
-                status="failed",
-                error={"code": "cancelled", "detail": "Analysis cancelled during server shutdown.", "status": 499},
-            )
+            try:
+                self.store.update_status(
+                    analysis_id,
+                    status="failed",
+                    error={"code": "cancelled", "detail": "Analysis cancelled.", "status": 499},
+                )
+            except sqlite3.Error:
+                pass
             raise
         except B3IQError as exc:
             err = exc.to_dict()
@@ -860,3 +629,360 @@ class ForensicsPipeline:
                 message=f"Forensics pipeline failed: {err['detail']}",
                 data={"error": err},
             )
+
+    async def _run_analysis_locked(
+        self,
+        *,
+        analysis_id: str,
+        query: str,
+        forms: list[str],
+        currency: str,
+        run_python_forensics: bool,
+    ) -> None:
+        started_total = time.perf_counter()
+        self.store.update_status(analysis_id, status="running")
+        self._emit(
+            analysis_id,
+            event_type="stage",
+            stage="resolve",
+            message=f"Resolving SEC EDGAR filer for '{query}'…",
+            data={"query": query, "forms": forms, "currency": currency},
+        )
+
+        # --- DEMO MODE (explicitly enabled ONLY via DEMO_MODE=1) ---
+        if self.settings.demo_mode:
+            await asyncio.sleep(0.05)
+            demo = demo_lookup_company(query)
+            profile = {k: v for k, v in demo.items() if k not in {"concepts", "filings", "risk_shifts"}}
+            self.store.update_status(
+                analysis_id,
+                status="running",
+                cik=profile["cik"],
+                ticker=profile["ticker"],
+                company_name=profile["name"],
+            )
+            self._emit(
+                analysis_id,
+                event_type="progress",
+                stage="resolve",
+                message=f"[DEMO MODE] Resolved {profile['name']} ({profile['ticker']}, CIK {profile['cik']}).",
+                data={"cik": profile["cik"], "ticker": profile["ticker"], "name": profile["name"], "demo_mode": True},
+            )
+            fx_rate = DEMO_FX_RATES.get(currency.upper(), 1.0)
+            fx_info = {
+                "base": "USD",
+                "target": currency.upper(),
+                "rate": fx_rate,
+                "date": "2026-10-23",
+                "rates": DEMO_FX_RATES,
+                "source": "demo_offline",
+            }
+            raw_input = {
+                "ticker": profile["ticker"],
+                "currency": currency.upper(),
+                "fx_rate": fx_rate,
+                "fx_date": fx_info["date"],
+                "concepts": demo["concepts"],
+            }
+            quant = run_forensics_computation(raw_input)
+            audit_log = {
+                "execution_mode": "demo_local",
+                "verification_mode": "demo_local",
+                "verified_in_sandbox": False,
+                "sandbox_id": None,
+                "egress_policy": "offline_demo",
+                "duration_ms": 12.0,
+                "stdout": f"[DEMO MODE] Deterministic Python computation for {profile['ticker']} ({len(quant['periods'])} FY periods).",
+                "stderr": "",
+                "script_source": build_sandbox_verification_script(),
+                "sandbox_deleted": True,
+            }
+            memo = _build_demo_memo(profile, quant, demo["risk_shifts"])
+            filings = demo["filings"]
+            risk_shifts = demo["risk_shifts"]
+            ir_excerpts: list[dict[str, Any]] = []
+            concept_log: list[dict[str, Any]] = [
+                {"metric": m, "tag": f"{c['taxonomy']}:{c['tag']}", "fact_count": len(c["facts"]), "status": "demo"}
+                for m, c in demo["concepts"].items()
+            ]
+        else:
+            # 1. Resolve company profile via io.b3os/sec-edgar
+            profile = await resolve_company_profile(self.client, query)
+            self.store.update_status(
+                analysis_id,
+                status="running",
+                cik=profile["cik"],
+                ticker=profile["ticker"],
+                company_name=profile["name"],
+            )
+            self._emit(
+                analysis_id,
+                event_type="progress",
+                stage="resolve",
+                message=(
+                    f"Resolved {profile['name']} ({profile['ticker']}) · CIK {profile['cik']} "
+                    f"· SIC {profile.get('sic') or 'N/A'} ({profile.get('sic_description') or 'Operating company'})."
+                ),
+                data={
+                    "cik": profile["cik"],
+                    "ticker": profile["ticker"],
+                    "name": profile["name"],
+                    "duration_ms": profile.get("duration_ms"),
+                },
+            )
+
+            # 2. Fetch XBRL financial concepts + ECB FX normalization in parallel
+            self._emit(
+                analysis_id,
+                event_type="stage",
+                stage="xbrl_fx",
+                message=(
+                    f"Pulling XBRL us-gaap/dei financial series for CIK {profile['cik']}"
+                    + (f" and ECB USD→{currency} FX rate…" if currency != "USD" else "…")
+                ),
+                data={"cik": profile["cik"], "currency": currency},
+            )
+            (concepts, concept_log), fx_info = await asyncio.gather(
+                fetch_xbrl_concepts(self.client, profile["cik"]),
+                fetch_fx_rates(self.client, currency),
+            )
+
+            if not concepts:
+                raise B3IQError(
+                    status=404,
+                    code="xbrl_concepts_empty",
+                    detail=(
+                        f"SEC EDGAR returned no structured XBRL financial concepts for "
+                        f"{profile['name']} (CIK {profile['cik']})."
+                    ),
+                    endpoint="/v1/actions/call",
+                )
+
+            self._emit(
+                analysis_id,
+                event_type="progress",
+                stage="xbrl_fx",
+                message=(
+                    f"Extracted {len(concepts)} XBRL concept series"
+                    + (
+                        f"; ECB FX rate 1 USD = {fx_info['rate']:.4f} {currency} ({fx_info['date']})."
+                        if currency != "USD"
+                        else " in native USD."
+                    )
+                ),
+                data={"concepts_loaded": sorted(concepts.keys()), "fx": fx_info},
+            )
+
+            # 3. Filings timeline, footnote/risk-factor shift probes, and B3IQ Browsers IR excerpts
+            self._emit(
+                analysis_id,
+                event_type="stage",
+                stage="filings_ir",
+                message=f"Scanning {', '.join(forms)} filings for risk-factor shifts and recent IR releases…",
+                data={"forms": forms},
+            )
+            (filings, risk_shifts), ir_excerpts = await asyncio.gather(
+                fetch_filings_and_risk_shifts(
+                    self.client,
+                    profile["cik"],
+                    forms,
+                    profile.get("recent_filings") or [],
+                ),
+                self._fetch_ir_coverage(analysis_id, profile["name"], profile["ticker"]),
+            )
+            self._emit(
+                analysis_id,
+                event_type="progress",
+                stage="filings_ir",
+                message=(
+                    f"Indexed {len(filings)} SEC filings, {len(risk_shifts)} risk-topic comparisons, "
+                    f"and {len(ir_excerpts)} Browsers IR excerpt(s)."
+                ),
+                data={"filings_count": len(filings), "ir_count": len(ir_excerpts)},
+            )
+
+            # 4. Exact Python financial forensics & SVG chart (isolated code-interpreter sandbox by default)
+            raw_input = {
+                "ticker": profile["ticker"],
+                "currency": currency.upper(),
+                "fx_rate": fx_info["rate"],
+                "fx_date": fx_info["date"],
+                "concepts": concepts,
+            }
+            if run_python_forensics:
+                quant, audit_log = await self._run_sandbox_verification(analysis_id, raw_input)
+            else:
+                self._emit(
+                    analysis_id,
+                    event_type="stage",
+                    stage="python_sandbox",
+                    message="Computing verified XBRL metrics and SVG chart in local deterministic Python mode…",
+                    data={"execution_mode": "local_deterministic", "verification_mode": "local_deterministic"},
+                )
+                t0 = time.perf_counter()
+                quant = run_forensics_computation(raw_input)
+                audit_log = {
+                    "execution_mode": "local_deterministic",
+                    "verification_mode": "local_deterministic",
+                    "verified_in_sandbox": False,
+                    "sandbox_id": None,
+                    "egress_policy": "in_process",
+                    "duration_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                    "stdout": (
+                        f"[local deterministic] Verified {profile['ticker']} across "
+                        f"{len(quant['periods'])} annual periods."
+                    ),
+                    "stderr": "",
+                    "script_source": build_sandbox_verification_script(),
+                    "sandbox_deleted": True,
+                }
+
+            kpis = quant["kpis"]
+            self._emit(
+                analysis_id,
+                event_type="progress",
+                stage="python_sandbox",
+                message=(
+                    f"Verified {len(quant['periods'])} fiscal years · Revenue "
+                    f"{format_compact_money(kpis.get('revenue_display'), currency)} · "
+                    f"Op Margin {kpis.get('operating_margin_pct')}% · "
+                    f"{len(quant['programmatic_flags'])} quantitative check(s)."
+                ),
+                data={
+                    "kpis": kpis,
+                    "verified_in_sandbox": audit_log["verified_in_sandbox"],
+                    "execution_mode": audit_log["execution_mode"],
+                    "verification_mode": audit_log.get("verification_mode"),
+                },
+            )
+
+            # 5. Institutional Forensics Memo grounded strictly in verified metrics
+            self._emit(
+                analysis_id,
+                event_type="stage",
+                stage="synthesis",
+                message=f"Synthesizing institutional forensics memo via {self.settings.b3iq_model}…",
+                data={"model": self.settings.b3iq_model},
+            )
+            messages = _build_synthesis_messages(profile, quant, filings, risk_shifts, ir_excerpts)
+            chat = await self.client.chat_completion(messages, temperature=0.15, max_tokens=2200)
+            parsed_memo = _extract_json_block(chat.content)
+            if parsed_memo:
+                verdict_raw = str(parsed_memo.get("verdict") or "").upper()
+                verdict = (
+                    verdict_raw
+                    if verdict_raw in {"CLEAN", "WATCH", "ELEVATED_RISK"}
+                    else _derive_default_verdict(quant["programmatic_flags"])
+                )
+                memo = {
+                    "verdict": verdict,
+                    "executive_summary": str(parsed_memo.get("executive_summary") or "").strip(),
+                    "memo_markdown": str(parsed_memo.get("memo_markdown") or chat.content).strip(),
+                    "additional_flags": parsed_memo.get("additional_flags")
+                    if isinstance(parsed_memo.get("additional_flags"), list)
+                    else [],
+                    "model": chat.model,
+                    "usage": chat.usage,
+                    "duration_ms": chat.duration_ms,
+                }
+            else:
+                memo = {
+                    "verdict": _derive_default_verdict(quant["programmatic_flags"]),
+                    "executive_summary": (chat.content.splitlines()[0] if chat.content else "")[:320],
+                    "memo_markdown": chat.content,
+                    "additional_flags": [],
+                    "model": chat.model,
+                    "usage": chat.usage,
+                    "duration_ms": chat.duration_ms,
+                }
+
+        # Merge programmatic Python flags + LLM filing flags (avoid duplicate titles)
+        merged_flags: list[dict[str, Any]] = list(quant.get("programmatic_flags") or [])
+        seen_titles = {str(f.get("title") or "").lower() for f in merged_flags}
+        for raw_flag in memo.get("additional_flags") or []:
+            if not isinstance(raw_flag, dict):
+                continue
+            title = str(raw_flag.get("title") or "").strip()
+            if not title or title.lower() in seen_titles:
+                continue
+            seen_titles.add(title.lower())
+            sev = str(raw_flag.get("severity") or "low").lower()
+            if sev not in {"high", "medium", "low", "info"}:
+                sev = "low"
+            merged_flags.append(
+                {
+                    "severity": sev,
+                    "category": str(raw_flag.get("category") or "Filing Forensics"),
+                    "title": title,
+                    "evidence": str(raw_flag.get("evidence") or ""),
+                    "metric_ref": str(raw_flag.get("metric_ref") or "SEC Filing"),
+                    "source": "llm_filing_review",
+                }
+            )
+
+        non_info_flags = [f for f in merged_flags if f.get("severity") != "info"]
+        total_ms = round((time.perf_counter() - started_total) * 1000.0, 2)
+
+        payload = {
+            "company": {
+                "cik": profile["cik"],
+                "name": profile["name"],
+                "ticker": profile["ticker"],
+                "tickers": profile.get("tickers") or [profile["ticker"]],
+                "exchanges": profile.get("exchanges") or [],
+                "sic": profile.get("sic"),
+                "sic_description": profile.get("sic_description"),
+                "category": profile.get("category"),
+                "fiscal_year_end": profile.get("fiscal_year_end"),
+                "state_of_incorporation": profile.get("state_of_incorporation"),
+                "business_address": profile.get("business_address"),
+                "former_names": profile.get("former_names") or [],
+            },
+            "fx": fx_info,
+            "kpis": quant["kpis"],
+            "periods": quant["periods"],
+            "quarterly_revenue": quant.get("quarterly_revenue") or [],
+            "tags_used": quant.get("tags_used") or {},
+            "restatements": quant.get("restatements") or [],
+            "svg_chart": quant["svg_chart"],
+            "red_flags": merged_flags,
+            "risk_shifts": risk_shifts,
+            "filings": filings,
+            "ir_excerpts": ir_excerpts,
+            "memo": {
+                "verdict": memo["verdict"],
+                "executive_summary": memo["executive_summary"],
+                "markdown": memo["memo_markdown"],
+                "model": memo.get("model"),
+                "usage": memo.get("usage") or {},
+            },
+            "audit_log": audit_log,
+            "concept_fetch_log": concept_log,
+            "timing": {"total_ms": total_ms},
+            "demo_mode": self.settings.demo_mode,
+        }
+
+        self.store.save_completed_analysis(
+            analysis_id,
+            cik=profile["cik"],
+            ticker=profile["ticker"],
+            company_name=profile["name"],
+            verdict=memo["verdict"],
+            executive_summary=memo["executive_summary"],
+            kpis=quant["kpis"],
+            red_flag_count=len(non_info_flags),
+            payload=payload,
+        )
+
+        self._emit(
+            analysis_id,
+            event_type="completed",
+            stage="persist",
+            message=f"Tear sheet saved for {profile['ticker']} ({memo['verdict']}) in {total_ms / 1000.0:.1f}s.",
+            data={
+                "analysis_id": analysis_id,
+                "ticker": profile["ticker"],
+                "verdict": memo["verdict"],
+                "total_ms": total_ms,
+            },
+        )

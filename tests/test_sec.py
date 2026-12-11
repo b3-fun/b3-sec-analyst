@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import json
@@ -11,9 +12,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.b3iq_client import B3IQClient
+from app.b3iq_client import B3IQClient, B3IQError
 from app.config import Settings
+from app.db import AnalysisStore
 from app.main import create_app
+from app.pipeline import ForensicsPipeline
 from app.quant_math import (
     build_financial_svg_chart,
     compute_altman_z_double_prime,
@@ -21,22 +24,30 @@ from app.quant_math import (
     format_axis_money,
     run_forensics_computation,
 )
+from app.render_card import build_tear_sheet_card_html
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _make_settings(tmp_path: Path, *, demo_mode: bool = False) -> Settings:
+def _make_settings(
+    tmp_path: Path,
+    *,
+    demo_mode: bool = False,
+    b3iq_api_key: str = "",
+    retry_base_delay_s: float = 0.0,
+) -> Settings:
     return Settings(
         app_name="b3-sec-analyst",
         app_version="1.0.0",
         b3iq_api_url="http://b3iq.test",
-        b3iq_api_key="",
+        b3iq_api_key=b3iq_api_key,
         b3iq_model="b3os/default",
         data_dir=tmp_path / "data",
         demo_mode=demo_mode,
         sandbox_id="sbx_head_01",
         request_timeout_s=15.0,
         sandbox_timeout_s=120,
+        retry_base_delay_s=retry_base_delay_s,
     )
 
 
@@ -49,15 +60,20 @@ class MockB3IQGateway:
         fail_run_code: bool = False,
         fail_vision: bool = False,
         use_invoke_fallback: bool = False,
+        sandbox_429_count: int = 0,
+        render_use_url_expires_at: bool = False,
     ) -> None:
         self.fail_run_code = fail_run_code
         self.fail_vision = fail_vision
         self.use_invoke_fallback = use_invoke_fallback
+        self.sandbox_429_count = sandbox_429_count
+        self.render_use_url_expires_at = render_use_url_expires_at
         self.calls: list[dict[str, Any]] = []
         self.created_sandboxes: list[dict[str, Any]] = []
         self.deleted_sandboxes: list[str] = []
         self.sandbox_files: dict[tuple[str, str], bytes] = {}
         self._sbx_counter = 0
+        self._sbx_create_attempts = 0
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -115,6 +131,18 @@ class MockB3IQGateway:
 
         # Sandboxes
         if method == "POST" and path == "/v1/sandboxes":
+            self._sbx_create_attempts += 1
+            if self._sbx_create_attempts <= self.sandbox_429_count:
+                return httpx.Response(
+                    429,
+                    headers={"Retry-After": "0"},
+                    json={
+                        "error": {
+                            "code": "concurrency_limited",
+                            "message": "Maximum concurrent sandboxes reached for this tenant",
+                        }
+                    },
+                )
             self._sbx_counter += 1
             sbx_id = f"sbx_quant_{self._sbx_counter}"
             self.created_sandboxes.append({"id": sbx_id, "payload": body_json})
@@ -205,6 +233,11 @@ class MockB3IQGateway:
 
         # Render Screenshots
         if method == "POST" and path == "/v1/render/screenshots":
+            expiry_field = (
+                {"url_expires_at": "2026-12-20T12:34:56Z"}
+                if self.render_use_url_expires_at
+                else {"expires_at": "2026-12-18T00:00:00Z"}
+            )
             return httpx.Response(
                 200,
                 json={
@@ -216,7 +249,7 @@ class MockB3IQGateway:
                             "width": 2400,
                             "height": 1350,
                             "bytes": 184320,
-                            "expires_at": "2026-12-18T00:00:00Z",
+                            **expiry_field,
                         }
                     ],
                     "timing": {"capture_ms": 420, "compose_ms": 85},
@@ -519,6 +552,25 @@ def test_healthz_and_static_assets(tmp_path: Path) -> None:
         assert js.status_code == 200
         assert js.headers["cache-control"] == "private, no-cache"
         assert "./api/analyses" in js.text
+        assert "setRunControlsBusy" in js.text
+        assert "formatTopbarTitle" in js.text
+        assert "parseJsonSafe" in js.text
+        assert "sandbox_concurrency_limited" in js.text
+
+        # Favicon must never 404 and index.html must declare an icon link
+        fav = tc.get("/favicon.ico")
+        assert fav.status_code in (200, 204)
+        assert '<link rel="icon"' in html.text
+        assert ".chip:disabled" in css.text
+
+        # Live Demo badges & links in README.md + assets
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        assert "https://sec-analyst.b3iq.app" in readme
+        assert "./assets/try-live-demo-dark.svg" in readme
+        assert "./assets/try-live-demo-light.svg" in readme
+        assert "b3iq.org/platform/templates" in readme
+        assert (REPO_ROOT / "assets" / "try-live-demo-dark.svg").is_file()
+        assert (REPO_ROOT / "assets" / "try-live-demo-light.svg").is_file()
 
 
 def test_company_search_and_invoke_fallback(tmp_path: Path) -> None:
@@ -645,6 +697,7 @@ def test_full_forensics_pipeline_fx_sandbox_sse_render_and_export(tmp_path: Path
         card = render_res.json()["render_card"]
         assert card["screenshot_id"] == "shot_mock_01"
         assert card["url"] == "https://cdn.b3iq.test/shots/shot_mock_01.png"
+        assert card["expires_at"] == "2026-12-18T00:00:00Z"
         render_calls = [c for c in gw.calls if c["path"] == "/v1/render/screenshots"]
         assert len(render_calls) == 1
         assert render_calls[0]["json"]["dpr"] == 2
@@ -855,5 +908,445 @@ def test_svg_chart_nice_ticks_bar_cap_and_unobstructed_right_axis() -> None:
     assert format_axis_money(200e9, "USD") == "$200B"
     assert format_axis_money(2.5e9, "EUR") == "€2.5B"
     assert format_axis_money(1e12, "USD") == "$1T"
+
+
+def test_b3iq_client_retries_429_and_503_with_retry_after_cap_and_no_retry_on_4xx(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded_sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        recorded_sleeps.append(delay)
+
+    monkeypatch.setattr("app.b3iq_client.asyncio.sleep", fake_sleep)
+
+    async def _run() -> None:
+        cfg = _make_settings(tmp_path, retry_base_delay_s=0.25)
+
+        # 1) 429 concurrency_limited retries and respects Retry-After capped at 5s
+        attempts_429 = 0
+
+        def handler_429(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts_429
+            attempts_429 += 1
+            if attempts_429 == 1:
+                return httpx.Response(
+                    429,
+                    headers={"Retry-After": "60"},
+                    json={"error": {"code": "concurrency_limited", "message": "Busy"}},
+                )
+            if attempts_429 == 2:
+                return httpx.Response(
+                    429,
+                    headers={"Retry-After": "1.5"},
+                    json={"error": {"code": "concurrency_limited", "message": "Still busy"}},
+                )
+            return httpx.Response(200, json={"ref": "io.b3os/sec-edgar/search-companies@1", "output": {"companies": []}})
+
+        client_429 = B3IQClient(cfg, transport=httpx.MockTransport(handler_429))
+        try:
+            res = await client_429.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
+            assert attempts_429 == 3
+            assert res.output == {"companies": []}
+            assert recorded_sleeps == [5.0, 1.5]
+        finally:
+            await client_429.close()
+
+        # 2) 503 node_unavailable retries exactly 3 times (4 total attempts) then raises
+        recorded_sleeps.clear()
+        attempts_503 = 0
+
+        def handler_503(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts_503
+            attempts_503 += 1
+            return httpx.Response(
+                503,
+                json={"error": {"code": "node_unavailable", "message": "No healthy node"}},
+            )
+
+        client_503 = B3IQClient(cfg, transport=httpx.MockTransport(handler_503))
+        try:
+            with pytest.raises(B3IQError) as exc_info:
+                await client_503.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
+            assert exc_info.value.status == 503
+            assert exc_info.value.code == "node_unavailable"
+            assert attempts_503 == 4
+            assert recorded_sleeps == [0.25, 0.5, 1.0]
+        finally:
+            await client_503.close()
+
+        # 3) Never retry 400, 401, 403, 404
+        for status_code in (400, 401, 403, 404):
+            recorded_sleeps.clear()
+            attempts_4xx = 0
+
+            def handler_4xx(request: httpx.Request, code: int = status_code) -> httpx.Response:
+                nonlocal attempts_4xx
+                attempts_4xx += 1
+                return httpx.Response(
+                    code,
+                    json={"error": {"code": "not_found" if code == 404 else f"err_{code}", "message": "No retry"}},
+                )
+
+            client_4xx = B3IQClient(cfg, transport=httpx.MockTransport(handler_4xx))
+            try:
+                with pytest.raises(B3IQError) as exc_info:
+                    await client_4xx.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
+                assert exc_info.value.status == status_code
+                assert attempts_4xx == 1
+                assert recorded_sleeps == []
+            finally:
+                await client_4xx.close()
+
+    asyncio.run(_run())
+
+
+def test_placeholder_api_key_filtering_and_b3os_api_key_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("B3OS_API_KEY", raising=False)
+
+    for placeholder in ("", "in-sandbox", "your-b3iq-api-key-here", "replace-me", "changeme", "<api-key>"):
+        monkeypatch.setenv("B3IQ_API_KEY", placeholder)
+        cfg = Settings.from_env()
+        assert cfg.has_explicit_api_key is False
+        assert cfg.b3iq_api_key == ""
+
+    # Placeholder B3IQ_API_KEY falls back to real B3OS_API_KEY
+    monkeypatch.setenv("B3IQ_API_KEY", "your-b3iq-api-key-here")
+    monkeypatch.setenv("B3OS_API_KEY", "b3os_live_token_999")
+    cfg_fallback = Settings.from_env()
+    assert cfg_fallback.has_explicit_api_key is True
+    assert cfg_fallback.b3iq_api_key == "b3os_live_token_999"
+
+    # Real B3IQ_API_KEY takes precedence over B3OS_API_KEY
+    monkeypatch.setenv("B3IQ_API_KEY", "b3iq_primary_token_111")
+    cfg_primary = Settings.from_env()
+    assert cfg_primary.has_explicit_api_key is True
+    assert cfg_primary.b3iq_api_key == "b3iq_primary_token_111"
+
+    # Verify non-infer endpoints strip placeholder Authorization headers while infer keeps Bearer in-sandbox
+    seen_headers: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.append((request.url.path, request.headers.get("authorization")))
+        if request.url.path == "/v1/infer/chat/completions":
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        return httpx.Response(200, json={"output": {"ok": True}})
+
+    async def _check_headers() -> None:
+        placeholder_cfg = _make_settings(tmp_path, b3iq_api_key="replace-me")
+        client = B3IQClient(placeholder_cfg, transport=httpx.MockTransport(handler))
+        try:
+            await client.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
+            await client.chat_completion([{"role": "user", "content": "hi"}])
+        finally:
+            await client.close()
+
+        fallback_client = B3IQClient(cfg_fallback, transport=httpx.MockTransport(handler))
+        try:
+            await fallback_client.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
+        finally:
+            await fallback_client.close()
+
+    asyncio.run(_check_headers())
+    assert seen_headers == [
+        ("/v1/actions/call", None),
+        ("/v1/infer/chat/completions", "Bearer in-sandbox"),
+        ("/v1/actions/call", "Bearer b3os_live_token_999"),
+    ]
+
+
+def test_sandbox_concurrency_limited_429_falls_back_gracefully_and_completes(tmp_path: Path) -> None:
+    # Case 1: sandbox 429 persists across all retries -> falls back cleanly to local deterministic XBRL math
+    gw_exhausted = MockB3IQGateway(sandbox_429_count=99)
+    cfg = _make_settings(tmp_path / "exhausted")
+    client = B3IQClient(cfg, transport=httpx.MockTransport(gw_exhausted.handler))
+    app = create_app(cfg, b3iq_client=client)
+
+    with TestClient(app) as tc:
+        created = tc.post(
+            "/api/analyses",
+            json={"ticker_or_query": "NVDA", "currency": "EUR", "run_python_forensics": True},
+        ).json()
+        aid = created["id"]
+
+        frames = _parse_sse_frames(tc.get(f"/api/analyses/{aid}/stream").text)
+        assert frames[-1]["event"] == "completed"
+        fallback_events = [
+            f["payload"]
+            for f in frames
+            if "concurrency limit" in f["payload"]["message"].lower()
+            and ("falling back" in f["payload"]["message"].lower() or "fallback" in f["payload"]["message"].lower())
+        ]
+        assert len(fallback_events) == 1
+        assert fallback_events[0]["data"]["execution_mode"] == "local_fallback"
+        assert fallback_events[0]["data"]["verification_mode"] == "sandbox_concurrency_limited"
+
+        # create_quant_sandbox retried 3 times (4 total POST /v1/sandboxes attempts)
+        sbx_posts = [c for c in gw_exhausted.calls if c["method"] == "POST" and c["path"] == "/v1/sandboxes"]
+        assert len(sbx_posts) == 4
+        assert gw_exhausted.created_sandboxes == []
+
+        detail = tc.get(f"/api/analyses/{aid}").json()
+        assert detail["status"] == "completed"
+        payload = detail["payload"]
+        assert payload["kpis"]["revenue_usd"] == 130497000000.0
+        assert payload["kpis"]["operating_margin_pct"] == pytest.approx(62.42, abs=0.02)
+        assert payload["kpis"]["altman_z_double_prime"] == pytest.approx(11.94, abs=0.02)
+        assert "<svg" in payload["svg_chart"]
+
+        audit = payload["audit_log"]
+        assert audit["execution_mode"] == "local_fallback"
+        assert audit["verification_mode"] == "sandbox_concurrency_limited"
+        assert audit["verified_in_sandbox"] is False
+        assert audit["sandbox_deleted"] is True
+
+        card_html = build_tear_sheet_card_html(detail)
+        assert "LOCAL PYTHON FALLBACK" in card_html
+
+    # Case 2: transient 429 clears on retry -> runs inside isolated sandbox normally
+    gw_transient = MockB3IQGateway(sandbox_429_count=2)
+    cfg2 = _make_settings(tmp_path / "transient")
+    client2 = B3IQClient(cfg2, transport=httpx.MockTransport(gw_transient.handler))
+    app2 = create_app(cfg2, b3iq_client=client2)
+
+    with TestClient(app2) as tc2:
+        created2 = tc2.post(
+            "/api/analyses",
+            json={"ticker_or_query": "NVDA", "currency": "USD", "run_python_forensics": True},
+        ).json()
+        aid2 = created2["id"]
+        frames2 = _parse_sse_frames(tc2.get(f"/api/analyses/{aid2}/stream").text)
+        assert frames2[-1]["event"] == "completed"
+
+        sbx_posts2 = [c for c in gw_transient.calls if c["method"] == "POST" and c["path"] == "/v1/sandboxes"]
+        assert len(sbx_posts2) == 3
+        assert len(gw_transient.created_sandboxes) == 1
+        assert gw_transient.deleted_sandboxes == [gw_transient.created_sandboxes[0]["id"]]
+        detail2 = tc2.get(f"/api/analyses/{aid2}").json()
+        assert detail2["payload"]["audit_log"]["verified_in_sandbox"] is True
+        assert detail2["payload"]["audit_log"]["execution_mode"] == "b3iq_code_interpreter"
+
+
+def test_db_startup_recovery_marks_leftover_queued_and_running_as_failed(tmp_path: Path) -> None:
+    db_path = tmp_path / "data" / "sec_analyst.db"
+    store1 = AnalysisStore(db_path)
+    store1.create_analysis(
+        analysis_id="sec_queued_01",
+        query="NVDA",
+        forms=["10-K"],
+        currency="USD",
+        run_python_forensics=True,
+    )
+    store1.create_analysis(
+        analysis_id="sec_running_02",
+        query="AAPL",
+        forms=["10-K"],
+        currency="USD",
+        run_python_forensics=True,
+    )
+    store1.update_status("sec_running_02", status="running", ticker="AAPL", company_name="Apple Inc.")
+    store1.create_analysis(
+        analysis_id="sec_completed_03",
+        query="MSFT",
+        forms=["10-K"],
+        currency="USD",
+        run_python_forensics=True,
+    )
+    store1.save_completed_analysis(
+        "sec_completed_03",
+        cik=789019,
+        ticker="MSFT",
+        company_name="MICROSOFT CORP",
+        verdict="CLEAN",
+        executive_summary="Solid.",
+        kpis={"revenue_display": 245e9},
+        red_flag_count=0,
+        payload={},
+    )
+    store1.close()
+
+    # Reopen store as a newly started server process
+    store2 = AnalysisStore(db_path)
+    try:
+        q_row = store2.get_analysis("sec_queued_01")
+        r_row = store2.get_analysis("sec_running_02")
+        c_row = store2.get_analysis("sec_completed_03")
+        assert q_row is not None and r_row is not None and c_row is not None
+
+        for recovered in (q_row, r_row):
+            assert recovered["status"] == "failed"
+            assert recovered["error"]["detail"] == "Interrupted by server restart"
+            assert recovered["completed_at"] is not None
+            assert any(
+                ev["event_type"] == "failed" and ev["message"] == "Interrupted by server restart"
+                for ev in recovered["events"]
+            )
+
+        assert c_row["status"] == "completed"
+        assert c_row["error"] is None
+    finally:
+        store2.close()
+
+
+def test_delete_active_analysis_cancels_task_cleanly_without_fk_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started_gate = asyncio.Event()
+    release_gate = asyncio.Event()
+
+    async def slow_resolve(client: B3IQClient, query: str) -> dict[str, Any]:
+        started_gate.set()
+        await release_gate.wait()
+        return {"cik": 1045810, "name": "NVIDIA CORP", "ticker": "NVDA", "recent_filings": []}
+
+    monkeypatch.setattr("app.pipeline.resolve_company_profile", slow_resolve)
+
+    async def _run() -> None:
+        gw = MockB3IQGateway()
+        cfg = _make_settings(tmp_path)
+        client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+        app = create_app(cfg, b3iq_client=client)
+
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as ac:
+                create_res = await ac.post(
+                    "/api/analyses",
+                    json={"ticker_or_query": "NVDA", "currency": "USD"},
+                )
+                assert create_res.status_code == 202
+                aid = create_res.json()["id"]
+
+                await asyncio.wait_for(started_gate.wait(), timeout=2.0)
+                pipeline: ForensicsPipeline = app.state.pipeline
+                assert aid in pipeline._tasks
+
+                del_res = await ac.delete(f"/api/analyses/{aid}")
+                assert del_res.status_code == 200
+                assert del_res.json() == {"deleted": True, "id": aid}
+                assert aid not in pipeline._tasks
+
+                # Row is gone
+                get_res = await ac.get(f"/api/analyses/{aid}")
+                assert get_res.status_code == 404
+
+                # Guarded _emit() after deletion must NOT raise sqlite3.IntegrityError
+                emitted = pipeline._emit(
+                    aid,
+                    event_type="progress",
+                    stage="resolve",
+                    message="late event after delete",
+                )
+                assert emitted is None
+        await client.close()
+
+    asyncio.run(_run())
+
+
+def test_render_card_extracts_url_expires_at(tmp_path: Path) -> None:
+    gw = MockB3IQGateway(render_use_url_expires_at=True)
+    cfg = _make_settings(tmp_path)
+    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    app = create_app(cfg, b3iq_client=client)
+
+    with TestClient(app) as tc:
+        created = tc.post(
+            "/api/analyses",
+            json={"ticker_or_query": "NVDA", "currency": "USD", "run_python_forensics": False},
+        ).json()
+        aid = created["id"]
+        frames = _parse_sse_frames(tc.get(f"/api/analyses/{aid}/stream").text)
+        assert frames[-1]["event"] == "completed"
+
+        render_res = tc.post(f"/api/analyses/{aid}/render", json={"format": "png", "theme": "dark"})
+        assert render_res.status_code == 200
+        card = render_res.json()["render_card"]
+        assert card["expires_at"] == "2026-12-20T12:34:56Z"
+
+
+def test_pipeline_semaphore_bounds_concurrent_analyses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active = 0
+    max_active = 0
+    two_running = asyncio.Event()
+
+    original_demo_lookup = __import__("app.pipeline", fromlist=["demo_lookup_company"]).demo_lookup_company
+
+    async def tracked_run_locked(
+        self: ForensicsPipeline,
+        *,
+        analysis_id: str,
+        query: str,
+        forms: list[str],
+        currency: str,
+        run_python_forensics: bool,
+    ) -> None:
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        if active >= 2:
+            two_running.set()
+        try:
+            await asyncio.sleep(0.08)
+            demo = original_demo_lookup(query)
+            self.store.save_completed_analysis(
+                analysis_id,
+                cik=demo["cik"],
+                ticker=demo["ticker"],
+                company_name=demo["name"],
+                verdict="CLEAN",
+                executive_summary="ok",
+                kpis={"revenue_display": 1.0},
+                red_flag_count=0,
+                payload={},
+            )
+            self._emit(analysis_id, event_type="completed", stage="persist", message="done")
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(ForensicsPipeline, "_run_analysis_locked", tracked_run_locked)
+
+    async def _run() -> None:
+        cfg = _make_settings(tmp_path, demo_mode=True)
+        store = AnalysisStore(cfg.db_path)
+        client = B3IQClient(cfg)
+        pipeline = ForensicsPipeline(cfg, store, client)
+        try:
+            tasks = []
+            for idx, ticker in enumerate(("NVDA", "AAPL", "MSFT"), start=1):
+                aid = f"sec_sem_{idx}"
+                store.create_analysis(
+                    analysis_id=aid,
+                    query=ticker,
+                    forms=["10-K"],
+                    currency="USD",
+                    run_python_forensics=False,
+                )
+                tasks.append(
+                    pipeline.start_analysis(
+                        analysis_id=aid,
+                        query=ticker,
+                        forms=["10-K"],
+                        currency="USD",
+                        run_python_forensics=False,
+                    )
+                )
+            await asyncio.gather(*tasks)
+            assert max_active == 2
+            assert all(store.get_analysis(f"sec_sem_{i}")["status"] == "completed" for i in (1, 2, 3))
+        finally:
+            await client.close()
+            store.close()
+
+    asyncio.run(_run())
+
 
 
