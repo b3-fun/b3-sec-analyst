@@ -1,0 +1,12 @@
+{"id":"yoy-revenue-hypergrowth","input":{"task":"yoy_growth","current":130497000000,"prior":60922000000},"expected":{"value":114.2,"label":"accelerating"}}
+{"id":"yoy-revenue-contraction","input":{"task":"yoy_growth","current":42100000000,"prior":48500000000},"expected":{"value":-13.2,"label":"contracting"}}
+{"id":"operating-margin-expansion","input":{"task":"margin_pct","numerator":81453000000,"denominator":130497000000,"prior_margin_pct":54.12},"expected":{"value":62.42,"label":"expanding"}}
+{"id":"operating-margin-compression","input":{"task":"margin_pct","numerator":4200000000,"denominator":30000000000,"prior_margin_pct":18.5},"expected":{"value":14.0,"label":"compressing"}}
+{"id":"fcf-conversion-high-quality","input":{"task":"fcf_conversion","operating_cash_flow":64089000000,"capex":3236000000,"net_income":72880000000},"expected":{"value":83.5,"label":"healthy_conversion"}}
+{"id":"fcf-conversion-accrual-risk","input":{"task":"fcf_conversion","operating_cash_flow":1200000000,"capex":850000000,"net_income":2400000000},"expected":{"value":14.58,"label":"accrual_divergence"}}
+{"id":"rule-of-40-elite","input":{"task":"rule_of_40","revenue_growth_pct":28.8,"fcf_margin_pct":38.5},"expected":{"value":67.3,"label":"elite"}}
+{"id":"rule-of-40-below-threshold","input":{"task":"rule_of_40","revenue_growth_pct":11.2,"fcf_margin_pct":14.3},"expected":{"value":25.5,"label":"below_threshold"}}
+{"id":"sbc-burden-elevated","input":{"task":"sbc_burden","sbc_expense":1480000000,"revenue":8900000000},"expected":{"value":16.63,"label":"elevated_dilution"}}
+{"id":"altman-z-double-prime-safe","input":{"task":"altman_z_double_prime","working_capital":42000000000,"retained_earnings":68000000000,"ebit":81453000000,"book_equity":79327000000,"total_assets":111601000000,"total_liabilities":32274000000},"expected":{"value":11.94,"label":"safe_zone"}}
+{"id":"altman-z-double-prime-distress","input":{"task":"altman_z_double_prime","working_capital":-200000000,"retained_earnings":-1800000000,"ebit":-150000000,"book_equity":300000000,"total_assets":3500000000,"total_liabilities":3200000000},"expected":{"value":-2.24,"label":"distress_zone"}}
+{"id":"fx-usd-to-eur-normalization","input":{"task":"fx_convert","amount_usd":130497000000,"fx_rate":0.9185,"target_currency":"EUR"},"expected":{"value":119861494500.0,"label":"EUR"}}

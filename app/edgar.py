@@ -1,0 +1,424 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import date, timedelta
+from typing import Any
+
+from app.b3iq_client import B3IQClient, B3IQError
+
+# Ordered XBRL candidate tags per canonical financial metric (primary tag first, fallbacks only on 404/empty).
+CONCEPT_CANDIDATES: dict[str, list[tuple[str, str, str]]] = {
+    "revenue": [
+        ("us-gaap", "RevenueFromContractWithCustomerExcludingAssessedTax", "USD"),
+        ("us-gaap", "Revenues", "USD"),
+        ("us-gaap", "SalesRevenueNet", "USD"),
+    ],
+    "gross_profit": [
+        ("us-gaap", "GrossProfit", "USD"),
+    ],
+    "cost_of_revenue": [
+        ("us-gaap", "CostOfGoodsAndServicesSold", "USD"),
+        ("us-gaap", "CostOfRevenue", "USD"),
+    ],
+    "operating_income": [
+        ("us-gaap", "OperatingIncomeLoss", "USD"),
+    ],
+    "net_income": [
+        ("us-gaap", "NetIncomeLoss", "USD"),
+    ],
+    "operating_cash_flow": [
+        ("us-gaap", "NetCashProvidedByUsedInOperatingActivities", "USD"),
+        ("us-gaap", "OperatingCashFlow", "USD"),
+    ],
+    "capex": [
+        ("us-gaap", "PaymentsToAcquirePropertyPlantAndEquipment", "USD"),
+    ],
+    "sbc": [
+        ("us-gaap", "ShareBasedCompensation", "USD"),
+        ("us-gaap", "AllocatedShareBasedCompensationExpense", "USD"),
+    ],
+    "cash": [
+        ("us-gaap", "CashAndCashEquivalentsAtCarryingValue", "USD"),
+        ("us-gaap", "CashCashEquivalentsAndShortTermInvestments", "USD"),
+    ],
+    "assets": [
+        ("us-gaap", "Assets", "USD"),
+    ],
+    "liabilities": [
+        ("us-gaap", "Liabilities", "USD"),
+    ],
+    "long_term_debt": [
+        ("us-gaap", "LongTermDebt", "USD"),
+        ("us-gaap", "LongTermDebtNoncurrent", "USD"),
+    ],
+    "current_assets": [
+        ("us-gaap", "AssetsCurrent", "USD"),
+    ],
+    "current_liabilities": [
+        ("us-gaap", "LiabilitiesCurrent", "USD"),
+    ],
+    "retained_earnings": [
+        ("us-gaap", "RetainedEarningsAccumulatedDeficit", "USD"),
+    ],
+    "equity": [
+        ("us-gaap", "StockholdersEquity", "USD"),
+    ],
+    "shares_diluted": [
+        ("us-gaap", "WeightedAverageNumberOfDilutedSharesOutstanding", "shares"),
+        ("dei", "EntityCommonStockSharesOutstanding", "shares"),
+    ],
+}
+
+# Forensic disclosure & footnote shift probes run against EDGAR full-text search
+RISK_PROBES: list[tuple[str, str]] = [
+    ("Internal Controls & Restatements", '"material weakness" OR "restatement" OR "going concern"'),
+    ("Supply Chain, Tariffs & Export Controls", '"supply chain" OR "export controls" OR "tariffs"'),
+    ("Impairment, Litigation & Contingencies", '"goodwill impairment" OR "contingent liabilities" OR "regulatory investigation"'),
+    ("Capital Allocation & Dilution", '"share-based compensation" OR "share repurchase" OR "convertible senior notes"'),
+]
+
+
+def _pick_best_company_match(query: str, companies: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not companies:
+        return None
+    q_upper = query.strip().upper()
+    # 1. Exact ticker match
+    for comp in companies:
+        raw_tickers = str(comp.get("tickers") or "")
+        tickers = [t.strip().upper() for t in raw_tickers.split(",") if t.strip()]
+        if q_upper in tickers:
+            return comp
+    # 2. Exact CIK match
+    if q_upper.isdigit():
+        q_cik = int(q_upper)
+        for comp in companies:
+            if int(comp.get("cik") or 0) == q_cik:
+                return comp
+    # 3. Prefer entries that actually carry a public ticker
+    for comp in companies:
+        if comp.get("tickers"):
+            return comp
+    return companies[0]
+
+
+async def search_companies_live(client: B3IQClient, query: str) -> dict[str, Any]:
+    res = await client.call_action(
+        "io.b3os/sec-edgar/search-companies",
+        {"query": query},
+    )
+    out = res.output if isinstance(res.output, dict) else {}
+    raw_list = out.get("companies") if isinstance(out.get("companies"), list) else []
+    companies = [
+        {
+            "cik": int(c["cik"]),
+            "name": str(c.get("name") or ""),
+            "tickers": c.get("tickers"),
+        }
+        for c in raw_list
+        if isinstance(c, dict) and c.get("cik") is not None
+    ]
+    return {
+        "total": int(out.get("total") or len(companies)),
+        "companies": companies,
+        "duration_ms": res.duration_ms,
+    }
+
+
+async def resolve_company_profile(client: B3IQClient, query: str) -> dict[str, Any]:
+    """Resolve ticker/name/CIK -> SEC company profile and recent filings."""
+    stripped = query.strip()
+    if stripped.isdigit():
+        cik = int(stripped)
+        matched_hint: dict[str, Any] = {"cik": cik, "name": f"CIK {cik}", "tickers": None}
+    else:
+        search = await search_companies_live(client, stripped)
+        matched_hint = _pick_best_company_match(stripped, search["companies"]) or {}
+        if not matched_hint.get("cik"):
+            raise B3IQError(
+                status=404,
+                code="company_not_found",
+                detail=f"No SEC EDGAR filer matched '{query}'. Try a US ticker like NVDA, AAPL, MSFT, or PLTR.",
+                endpoint="/v1/actions/call",
+            )
+        cik = int(matched_hint["cik"])
+
+    profile_res = await client.call_action(
+        "io.b3os/sec-edgar/get-company",
+        {"cik": cik, "limit": 25},
+    )
+    profile = profile_res.output if isinstance(profile_res.output, dict) else {}
+    tickers = profile.get("tickers") if isinstance(profile.get("tickers"), list) else []
+    primary_ticker = (
+        str(tickers[0]).upper()
+        if tickers
+        else (
+            str(matched_hint.get("tickers") or "").split(",")[0].strip().upper()
+            or f"CIK{cik}"
+        )
+    )
+    return {
+        "cik": int(profile.get("cik") or cik),
+        "name": str(profile.get("name") or matched_hint.get("name") or primary_ticker),
+        "ticker": primary_ticker,
+        "tickers": tickers or [primary_ticker],
+        "exchanges": [e for e in (profile.get("exchanges") or []) if e],
+        "sic": profile.get("sic"),
+        "sic_description": profile.get("sic_description"),
+        "category": profile.get("category"),
+        "fiscal_year_end": profile.get("fiscal_year_end"),
+        "state_of_incorporation": profile.get("state_of_incorporation"),
+        "business_address": profile.get("business_address"),
+        "former_names": profile.get("former_names") or [],
+        "recent_filings": profile.get("recent_filings") or [],
+        "duration_ms": profile_res.duration_ms,
+    }
+
+
+async def fetch_xbrl_concepts(
+    client: B3IQClient,
+    cik: int,
+    *,
+    limit: int = 48,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Fetch canonical XBRL concept series while staying polite under SEC's 10 req/s policy."""
+    sem = asyncio.Semaphore(3)
+    concepts: dict[str, dict[str, Any]] = {}
+    call_log: list[dict[str, Any]] = []
+
+    async def _fetch_one(metric: str, candidates: list[tuple[str, str, str]]) -> None:
+        async with sem:
+            for taxonomy, tag, unit in candidates:
+                try:
+                    res = await client.call_action(
+                        "io.b3os/sec-edgar/get-concept",
+                        {
+                            "cik": cik,
+                            "taxonomy": taxonomy,
+                            "tag": tag,
+                            "unit": unit,
+                            "limit": limit,
+                        },
+                    )
+                    out = res.output if isinstance(res.output, dict) else {}
+                    facts = out.get("facts") if isinstance(out.get("facts"), list) else []
+                    call_log.append(
+                        {
+                            "metric": metric,
+                            "tag": f"{taxonomy}:{tag}",
+                            "unit": unit,
+                            "fact_count": len(facts),
+                            "duration_ms": res.duration_ms,
+                            "status": "ok" if facts else "empty",
+                        }
+                    )
+                    if facts:
+                        concepts[metric] = {
+                            "taxonomy": taxonomy,
+                            "tag": tag,
+                            "label": out.get("label") or tag,
+                            "unit": out.get("unit") or unit,
+                            "facts": facts,
+                        }
+                        return
+                except B3IQError as exc:
+                    is_not_found = (
+                        exc.status == 404
+                        or exc.code == "not_found"
+                        or (exc.pack_error and exc.pack_error.get("code") == "not_found")
+                    )
+                    call_log.append(
+                        {
+                            "metric": metric,
+                            "tag": f"{taxonomy}:{tag}",
+                            "unit": unit,
+                            "fact_count": 0,
+                            "status": "not_found" if is_not_found else f"error:{exc.code}",
+                        }
+                    )
+                    if not is_not_found:
+                        # Non-404 errors (rate limit, upstream down) stop fallback probing for this metric
+                        return
+                await asyncio.sleep(0.05)
+
+    await asyncio.gather(*[_fetch_one(m, cands) for m, cands in CONCEPT_CANDIDATES.items()])
+    return concepts, call_log
+
+
+async def fetch_fx_rates(client: B3IQClient, target_currency: str) -> dict[str, Any]:
+    """Fetch ECB FX rates via io.b3os/frankfurter/latest-rates."""
+    target = target_currency.upper()
+    if target == "USD":
+        return {
+            "base": "USD",
+            "target": "USD",
+            "rate": 1.0,
+            "date": date.today().isoformat(),
+            "rates": {"USD": 1.0},
+            "source": "native_usd",
+        }
+
+    res = await client.call_action(
+        "io.b3os/frankfurter/latest-rates",
+        {"base": "USD", "symbols": ["EUR", "GBP", "JPY"]},
+    )
+    out = res.output if isinstance(res.output, dict) else {}
+    rates = out.get("rates") if isinstance(out.get("rates"), dict) else {}
+    rate_val = rates.get(target)
+    if rate_val is None:
+        raise B3IQError(
+            status=502,
+            code="fx_rate_missing",
+            detail=f"Frankfurter ECB response did not contain a rate for {target}.",
+            endpoint="/v1/actions/call",
+        )
+    return {
+        "base": str(out.get("base") or "USD"),
+        "target": target,
+        "rate": float(rate_val),
+        "date": str(out.get("date") or date.today().isoformat()),
+        "rates": rates,
+        "duration_ms": res.duration_ms,
+        "source": "io.b3os/frankfurter/latest-rates",
+    }
+
+
+async def fetch_filings_and_risk_shifts(
+    client: B3IQClient,
+    cik: int,
+    forms: list[str],
+    recent_filings: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Pull company filings via search-filings and compare recent vs prior 12m risk-topic disclosures."""
+    today = date.today()
+    one_year_ago = today - timedelta(days=365)
+    two_years_ago = today - timedelta(days=730)
+
+    filings: list[dict[str, Any]] = []
+    seen_acc: set[str] = set()
+
+    # 1. Filtered filings from search-filings (without query = company's filings of selected forms, newest first)
+    try:
+        res = await client.call_action(
+            "io.b3os/sec-edgar/search-filings",
+            {
+                "forms": forms,
+                "ciks": [cik],
+                "start_date": two_years_ago.isoformat(),
+                "end_date": today.isoformat(),
+            },
+        )
+        out = res.output if isinstance(res.output, dict) else {}
+        for hit in (out.get("hits") or [])[:15]:
+            if not isinstance(hit, dict):
+                continue
+            acc = str(hit.get("accession_number") or "")
+            if acc and acc in seen_acc:
+                continue
+            if acc:
+                seen_acc.add(acc)
+            filings.append(
+                {
+                    "accession_number": acc,
+                    "form": str(hit.get("form") or ""),
+                    "filing_date": str(hit.get("file_date") or ""),
+                    "period_ending": hit.get("period_ending"),
+                    "description": hit.get("file_description") or hit.get("file_type") or hit.get("form"),
+                    "index_url": hit.get("index_url"),
+                }
+            )
+    except B3IQError:
+        pass
+
+    # Merge matching recent filings from get-company if search-filings returned sparse results
+    wanted_forms = {f.upper() for f in forms}
+    for rf in recent_filings:
+        form = str(rf.get("form") or "").upper()
+        acc = str(rf.get("accession_number") or "")
+        if form not in wanted_forms or (acc and acc in seen_acc):
+            continue
+        if acc:
+            seen_acc.add(acc)
+        filings.append(
+            {
+                "accession_number": acc,
+                "form": form,
+                "filing_date": str(rf.get("filing_date") or ""),
+                "period_ending": rf.get("report_date"),
+                "description": rf.get("description") or rf.get("primary_document") or form,
+                "index_url": rf.get("index_url"),
+            }
+        )
+
+    filings.sort(key=lambda x: x.get("filing_date") or "", reverse=True)
+    filings = filings[:15]
+
+    # 2. Compare risk-factor / footnote mentions in recent 12m vs prior 12m via EDGAR full-text search
+    sem = asyncio.Semaphore(2)
+    shifts: list[dict[str, Any]] = []
+
+    async def _probe_topic(topic: str, query_expr: str) -> None:
+        async with sem:
+            recent_hits = 0
+            prior_hits = 0
+            sample_filing: str | None = None
+            sample_url: str | None = None
+            try:
+                r_curr = await client.call_action(
+                    "io.b3os/sec-edgar/search-filings",
+                    {
+                        "query": query_expr,
+                        "forms": forms,
+                        "ciks": [cik],
+                        "start_date": one_year_ago.isoformat(),
+                        "end_date": today.isoformat(),
+                    },
+                )
+                o_curr = r_curr.output if isinstance(r_curr.output, dict) else {}
+                recent_hits = int(o_curr.get("total") or len(o_curr.get("hits") or []))
+                hits_curr = o_curr.get("hits") or []
+                if hits_curr and isinstance(hits_curr[0], dict):
+                    sample_filing = f"{hits_curr[0].get('form', '')} ({hits_curr[0].get('file_date', '')})"
+                    sample_url = hits_curr[0].get("index_url")
+            except B3IQError:
+                pass
+
+            await asyncio.sleep(0.05)
+            try:
+                r_prev = await client.call_action(
+                    "io.b3os/sec-edgar/search-filings",
+                    {
+                        "query": query_expr,
+                        "forms": forms,
+                        "ciks": [cik],
+                        "start_date": two_years_ago.isoformat(),
+                        "end_date": (one_year_ago - timedelta(days=1)).isoformat(),
+                    },
+                )
+                o_prev = r_prev.output if isinstance(r_prev.output, dict) else {}
+                prior_hits = int(o_prev.get("total") or len(o_prev.get("hits") or []))
+            except B3IQError:
+                pass
+
+            if recent_hits > 0 and prior_hits == 0:
+                direction = "new"
+            elif recent_hits > prior_hits:
+                direction = "escalated"
+            elif recent_hits < prior_hits:
+                direction = "reduced"
+            else:
+                direction = "unchanged"
+
+            shifts.append(
+                {
+                    "topic": topic,
+                    "query": query_expr,
+                    "recent_12m_hits": recent_hits,
+                    "prior_12m_hits": prior_hits,
+                    "direction": direction,
+                    "filing_ref": sample_filing,
+                    "index_url": sample_url,
+                }
+            )
+
+    await asyncio.gather(*[_probe_topic(t, q) for t, q in RISK_PROBES])
+    return filings, shifts

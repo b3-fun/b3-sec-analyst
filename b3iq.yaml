@@ -1,0 +1,97 @@
+version: 1
+name: b3-sec-analyst
+description: Autonomous SEC 10-K, 10-Q, and 8-K financial forensics analyst powered by keyless SEC EDGAR and ECB FX packs, B3IQ Browsers, isolated Python code-interpreter verification, Render tear-sheet cards, and SQLite persistence.
+
+infer:
+  models:
+    - id: b3iq/default
+      kind: chat
+
+actions:
+  packs:
+    - id: io.b3os/sec-edgar
+    - id: io.b3os/frankfurter
+
+sandboxes:
+  - name: quant
+    template: code-interpreter
+    vcpu: 2
+    memory_mib: 1024
+
+volumes:
+  filings:
+    size_gib: 2
+    description: SQLite tear-sheet database, extracted XBRL series, and footnote diffs
+
+services:
+  - name: analyst
+    description: SEC Forensics Analyst web UI, SSE research orchestrator, sandboxed XBRL verifier, and SQLite tear-sheet store.
+    build:
+      template: base
+      lockfiles:
+        - requirements.txt
+      install: python3 -m venv .venv && .venv/bin/pip install --no-cache-dir --prefer-binary -r requirements.txt
+      egress:
+        mode: allowlist
+        allow:
+          - pypi.org
+          - files.pythonhosted.org
+      timeout_s: 900
+    command:
+      - .venv/bin/uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+    mounts:
+      - volume: filings
+        path: /data
+    env:
+      DATA_DIR: /data
+      B3IQ_MODEL: b3iq/default
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - port: 8000
+        access: public
+    readiness:
+      http:
+        port: 8000
+        path: /healthz
+      timeout_s: 120
+    vcpu: 2
+    memory_mib: 2048
+    uses:
+      - model/b3iq/default
+      - vision
+      - render
+      - pack/io.b3os/sec-edgar
+      - pack/io.b3os/frankfurter
+      - sandbox/quant
+    grant:
+      spend_cap_usd: 25
+    egress:
+      mode: deny
+    restart: on-failure
+    drain_s: 30
+
+evals:
+  - name: financial-math
+    description: Verifies YoY growth, operating and net margin math, free cash flow conversion, SBC dilution, Rule-of-40, Altman Z-double-prime scoring, FX conversion, and XBRL restatement detection.
+    service: analyst
+    cases: evals/cases.jsonl
+    call:
+      port: 8000
+      method: POST
+      path: /api/eval
+    scorers:
+      - name: numeric-accuracy
+        field: $.value
+        numeric:
+          expected: $.expected.value
+          tolerance: 0.02
+      - name: forensic-label
+        field: $.label
+        equals: $.expected.label

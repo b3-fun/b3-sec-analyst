@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>B3 SEC Forensics Analyst — Autonomous 10-K / 10-Q / 8-K Desk</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("color-scheme");
+        var scheme = saved === "light" || saved === "dark" ? saved : "dark";
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        if (meta) meta.content = scheme;
+        document.documentElement.dataset.theme = scheme;
+      } catch (_) {
+        document.documentElement.dataset.theme = "dark";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left History Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Saved tear sheets">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">B3</span>
+          <div>
+            <div class="brand-title">SEC Analyst</div>
+            <div class="brand-sub mono">EDGAR · XBRL · SANDBOX</div>
+          </div>
+        </div>
+        <div class="sidebar-header-actions">
+          <button type="button" class="icon-btn" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light or dark theme">
+            <svg class="icon-sun" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <circle cx="10" cy="10" r="3.5" />
+              <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke-linecap="round" />
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M16.2 12.6A6.5 6.5 0 0 1 7.4 3.8a6.5 6.5 0 1 0 8.8 8.8Z" stroke-linejoin="round" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn mobile-only" id="close-sidebar" aria-label="Close history sidebar">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M5 5l10 10M15 5L5 15" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-controls">
+        <button type="button" class="btn-secondary full-width" id="new-analysis-btn">
+          + New Forensics Run
+        </button>
+        <input
+          type="search"
+          id="history-filter"
+          class="history-filter"
+          placeholder="Filter saved tickers…"
+          aria-label="Filter saved tear sheets"
+        />
+      </div>
+
+      <div class="history-list" id="history-list" role="list">
+        <div class="empty-history">No saved tear sheets yet. Run a ticker to persist XBRL forensics in SQLite.</div>
+      </div>
+
+      <div class="sidebar-footer mono">
+        <span class="status-dot" id="health-dot" aria-hidden="true"></span>
+        <span id="health-label">Checking runtime…</span>
+      </div>
+    </aside>
+
+    <div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
+
+    <!-- Main Desk -->
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn mobile-only" id="open-sidebar" aria-label="Open saved tear sheets">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+              <path d="M3 5h14M3 10h14M3 15h14" stroke-linecap="round" />
+            </svg>
+          </button>
+          <div class="desk-title-group">
+            <h1 class="desk-title">SEC Forensics Desk</h1>
+            <span class="desk-badge mono">0 EXTERNAL KEYS</span>
+            <span class="desk-badge demo-badge mono" id="demo-badge" hidden>DEMO MODE</span>
+          </div>
+        </div>
+        <div class="topbar-right mono">
+          <span class="shortcut-hint"><kbd>/</kbd> Search</span>
+          <span class="shortcut-hint"><kbd>Esc</kbd> Close</span>
+        </div>
+      </header>
+
+      <main class="workspace" id="workspace">
+        <!-- Command Bar -->
+        <section class="command-deck" aria-label="Run SEC forensics analysis">
+          <form id="analysis-form" class="analysis-form" autocomplete="off">
+            <div class="search-row">
+              <div class="search-field-wrap">
+                <label for="ticker-input" class="visually-hidden">US public company ticker, name, or CIK</label>
+                <input
+                  id="ticker-input"
+                  name="ticker_or_query"
+                  type="text"
+                  placeholder="Enter ticker, company name, or CIK (e.g. NVDA, AAPL, Palantir, 320193)…"
+                  required
+                  aria-autocomplete="list"
+                  aria-controls="company-suggestions"
+                  aria-expanded="false"
+                />
+                <ul id="company-suggestions" class="suggestions-list" role="listbox" hidden></ul>
+              </div>
+
+              <div class="currency-wrap">
+                <label for="currency-select" class="visually-hidden">Reporting currency</label>
+                <select id="currency-select" name="currency" class="mono">
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                  <option value="GBP">GBP (£)</option>
+                  <option value="JPY">JPY (¥)</option>
+                </select>
+              </div>
+
+              <button type="submit" class="btn-primary" id="run-btn">
+                <span class="btn-label">Run Forensics</span>
+              </button>
+            </div>
+
+            <div class="command-meta-row">
+              <div class="quick-chips" role="group" aria-label="Quick ticker presets">
+                <span class="meta-label mono">QUICK:</span>
+                <button type="button" class="chip mono" data-ticker="NVDA">NVDA</button>
+                <button type="button" class="chip mono" data-ticker="AAPL">AAPL</button>
+                <button type="button" class="chip mono" data-ticker="MSFT">MSFT</button>
+                <button type="button" class="chip mono" data-ticker="PLTR">PLTR</button>
+                <button type="button" class="chip mono" data-ticker="AMD">AMD</button>
+              </div>
+
+              <div class="options-row">
+                <fieldset class="form-toggles">
+                  <legend class="visually-hidden">SEC Filing Forms</legend>
+                  <label class="toggle-pill mono"><input type="checkbox" name="forms" value="10-K" checked /> 10-K</label>
+                  <label class="toggle-pill mono"><input type="checkbox" name="forms" value="10-Q" checked /> 10-Q</label>
+                  <label class="toggle-pill mono"><input type="checkbox" name="forms" value="8-K" checked /> 8-K</label>
+                </fieldset>
+                <label class="sandbox-toggle mono" title="Run exact XBRL financial math inside an isolated egress-deny code-interpreter sandbox">
+                  <input type="checkbox" id="sandbox-checkbox" checked />
+                  <span>Python Sandbox</span>
+                </label>
+              </div>
+            </div>
+          </form>
+        </section>
+
+        <!-- Error Banner -->
+        <section class="error-banner" id="error-banner" role="alert" hidden>
+          <div class="error-banner-head">
+            <strong id="error-title">Upstream Error</strong>
+            <button type="button" class="btn-ghost-sm" id="dismiss-error">Dismiss</button>
+          </div>
+          <p id="error-detail" class="mono"></p>
+        </section>
+
+        <!-- Live SSE Forensics Trace -->
+        <section class="panel trace-panel" id="trace-panel" aria-live="polite" hidden>
+          <div class="panel-header">
+            <div class="panel-title-wrap">
+              <span class="pulse-dot" id="trace-dot" aria-hidden="true"></span>
+              <h2 class="panel-title">Live Forensics Trace</h2>
+              <span class="mono muted-tag" id="trace-status">STREAMING</span>
+            </div>
+            <button type="button" class="btn-ghost-sm mono" id="toggle-trace-log">Hide Log</button>
+          </div>
+
+          <ol class="stage-rail mono" id="stage-rail">
+            <li data-stage="resolve">1. EDGAR Resolve</li>
+            <li data-stage="xbrl_fx">2. XBRL &amp; FX</li>
+            <li data-stage="filings_ir">3. Filings &amp; IR</li>
+            <li data-stage="python_sandbox">4. Python Sandbox</li>
+            <li data-stage="synthesis">5. Forensics Memo</li>
+            <li data-stage="persist">6. SQLite Saved</li>
+          </ol>
+
+          <ul class="trace-events mono" id="trace-events"></ul>
+        </section>
+
+        <!-- Empty Welcome State -->
+        <section class="empty-desk" id="empty-desk">
+          <div class="empty-desk-inner">
+            <p class="eyebrow mono">B3IQ AUTONOMOUS EQUITY FORENSICS</p>
+            <h2>Audit any US public company from primary SEC XBRL filings.</h2>
+            <p class="empty-copy">
+              Pulls live company facts and filings via <code class="mono">io.b3os/sec-edgar</code>, normalizes currencies with ECB rates via <code class="mono">io.b3os/frankfurter</code>, verifies every ratio inside an isolated <code class="mono">code-interpreter</code> sandbox (<code class="mono">egress: deny</code>), and drafts an evidence-grounded institutional tear sheet.
+            </p>
+            <div class="capability-grid">
+              <div class="cap-card">
+                <div class="cap-kicker mono">01 · ZERO HALLUCINATED MATH</div>
+                <div class="cap-text">Every growth rate, margin, FCF conversion, Rule-of-40, and Altman Z''-score runs in isolated Python.</div>
+              </div>
+              <div class="cap-card">
+                <div class="cap-kicker mono">02 · RESTATEMENT &amp; RISK DIFFS</div>
+                <div class="cap-text">Detects comparative XBRL revisions across filings and tracks trailing vs prior 12m risk-factor escalations.</div>
+              </div>
+              <div class="cap-card">
+                <div class="cap-kicker mono">03 · SHAREABLE TEAR SHEETS</div>
+                <div class="cap-text">Persists every run in SQLite on a B3IQ Volume, exports clean Markdown, and renders 2x PNG cards via B3IQ Render.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Complete Tear Sheet View -->
+        <article class="tear-sheet" id="tear-sheet" hidden>
+          <!-- Tear Sheet Header -->
+          <header class="sheet-header panel">
+            <div class="sheet-identity">
+              <div class="ticker-line">
+                <span class="ticker-badge mono" id="sheet-ticker">NVDA</span>
+                <h2 class="company-name" id="sheet-company-name">NVIDIA CORP</h2>
+                <span class="verdict-pill mono" id="sheet-verdict">CLEAN</span>
+              </div>
+              <div class="company-meta mono" id="sheet-meta"></div>
+            </div>
+
+            <div class="sheet-actions">
+              <button type="button" class="btn-secondary" id="open-audit-btn">
+                Python Audit Log
+              </button>
+              <button type="button" class="btn-secondary" id="render-card-btn">
+                Render Card
+              </button>
+              <a class="btn-secondary" id="export-md-link" href="#" download>
+                Export .md
+              </a>
+              <button type="button" class="btn-ghost" id="export-json-btn">
+                JSON
+              </button>
+            </div>
+          </header>
+
+          <!-- Headline KPI Strip -->
+          <section class="kpi-strip" id="kpi-strip" aria-label="Verified financial KPIs"></section>
+
+          <!-- Secondary Forensics Telemetry Strip -->
+          <section class="telemetry-bar mono" id="telemetry-bar" aria-label="Forensic solvency and dilution ratios"></section>
+
+          <!-- Chart + Red-Flag Checklist -->
+          <div class="two-col-grid">
+            <section class="panel chart-panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Revenue &amp; Margin Trajectory</h3>
+                  <span class="mono muted-tag" id="chart-badge">SANDBOX SVG</span>
+                </div>
+                <span class="mono muted-tag" id="fx-badge"></span>
+              </div>
+              <div class="chart-stage" id="chart-stage"></div>
+            </section>
+
+            <section class="panel flags-panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Red-Flag &amp; Footnote Checklist</h3>
+                  <span class="mono muted-tag" id="flags-count">0</span>
+                </div>
+              </div>
+              <ul class="flags-list" id="flags-list"></ul>
+            </section>
+          </div>
+
+          <!-- Responsive Multi-Period XBRL Table -->
+          <section class="panel">
+            <div class="panel-header">
+              <div class="panel-title-wrap">
+                <h3 class="panel-title" id="xbrl-table-caption">Multi-Period Verified XBRL Ledger</h3>
+                <span class="mono muted-tag" id="xbrl-table-unit">USD</span>
+              </div>
+              <span class="mono muted-tag" id="restatement-badge"></span>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="xbrl-table-caption" class="table-wrapper">
+              <table class="xbrl-table" id="xbrl-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Period</th>
+                    <th scope="col" class="num">Revenue</th>
+                    <th scope="col" class="num">YoY %</th>
+                    <th scope="col" class="num">Gross %</th>
+                    <th scope="col" class="num">Op %</th>
+                    <th scope="col" class="num">Net %</th>
+                    <th scope="col" class="num">FCF</th>
+                    <th scope="col" class="num">FCF Conv</th>
+                    <th scope="col" class="num">SBC %</th>
+                    <th scope="col" class="num">Cash</th>
+                  </tr>
+                </thead>
+                <tbody id="xbrl-table-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Risk-Factor Shifts + Institutional Memo -->
+          <div class="memo-layout">
+            <section class="panel memo-panel">
+              <div class="panel-header">
+                <div class="panel-title-wrap">
+                  <h3 class="panel-title">Institutional Forensics Memo</h3>
+                  <span class="mono muted-tag" id="memo-model-tag"></span>
+                </div>
+              </div>
+              <div class="exec-callout" id="exec-callout"></div>
+              <div class="memo-body" id="memo-body"></div>
+            </section>
+
+            <div class="side-stack">
+              <section class="panel">
+                <div class="panel-header">
+                  <div class="panel-title-wrap">
+                    <h3 class="panel-title">Risk-Factor Disclosure Shifts</h3>
+                    <span class="mono muted-tag">12M VS PRIOR 12M</span>
+                  </div>
+                </div>
+                <div class="shifts-list" id="shifts-list"></div>
+              </section>
+
+              <section class="panel">
+                <div class="panel-header">
+                  <div class="panel-title-wrap">
+                    <h3 class="panel-title">Primary SEC Filings &amp; IR</h3>
+                    <span class="mono muted-tag" id="filings-count">0</span>
+                  </div>
+                </div>
+                <ul class="filings-list" id="filings-list"></ul>
+                <div class="ir-section" id="ir-section" hidden>
+                  <div class="subhead mono">B3IQ BROWSERS IR EXCERPTS</div>
+                  <ul class="ir-list" id="ir-list"></ul>
+                </div>
+              </section>
+            </div>
+          </div>
+        </article>
+      </main>
+    </div>
+  </div>
+
+  <!-- Native Dialog: Python Sandbox Audit Log Drawer -->
+  <dialog id="audit-dialog" class="drawer-dialog" closedby="any" aria-labelledby="audit-dialog-title">
+    <div class="dialog-header">
+      <div>
+        <h1 id="audit-dialog-title" class="dialog-title">Python Sandbox Audit Log</h1>
+        <div class="mono muted-tag" id="audit-meta-line"></div>
+      </div>
+      <div class="dialog-header-actions">
+        <button type="button" class="btn-ghost-sm mono" id="copy-script-btn">Copy Script</button>
+        <form method="dialog">
+          <button type="submit" class="btn-secondary" autofocus>Close</button>
+        </form>
+      </div>
+    </div>
+    <div class="dialog-body">
+      <div class="audit-grid mono" id="audit-badges"></div>
+
+      <div class="audit-block">
+        <div class="subhead mono">SANDBOX STDOUT (VERIFIED OUTPUT)</div>
+        <pre class="code-box" id="audit-stdout"></pre>
+      </div>
+
+      <div class="audit-block" id="audit-stderr-wrap" hidden>
+        <div class="subhead mono">STDERR</div>
+        <pre class="code-box code-warn" id="audit-stderr"></pre>
+      </div>
+
+      <div class="audit-block">
+        <div class="subhead mono">XBRL CONCEPTS PROVENANCE</div>
+        <div class="tags-grid mono" id="audit-tags"></div>
+      </div>
+
+      <details class="code-details">
+        <summary class="mono">Inspect Full Python Verification Script</summary>
+        <pre class="code-box" id="audit-script"></pre>
+      </details>
+    </div>
+  </dialog>
+
+  <!-- Native Dialog: Render Shareable Card Modal -->
+  <dialog id="render-dialog" class="modal-dialog" closedby="any" aria-labelledby="render-dialog-title">
+    <div class="dialog-header">
+      <div>
+        <h1 id="render-dialog-title" class="dialog-title">Shareable Tear-Sheet Card</h1>
+        <div class="mono muted-tag" id="render-meta-line">Rendered via B3IQ Render (/v1/render/screenshots)</div>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="btn-secondary" autofocus>Close</button>
+      </form>
+    </div>
+    <div class="dialog-body">
+      <div class="render-stage" id="render-stage"></div>
+      <div class="render-actions" id="render-actions" hidden>
+        <a class="btn-primary" id="render-open-link" href="#" target="_blank" rel="noopener noreferrer">Open Image</a>
+        <button type="button" class="btn-secondary" id="render-copy-url">Copy Signed URL</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Dialog: Delete Confirmation -->
+  <dialog id="delete-dialog" class="confirm-dialog" closedby="any" aria-labelledby="delete-dialog-title">
+    <h1 id="delete-dialog-title" class="dialog-title">Delete saved tear sheet?</h1>
+    <p id="delete-dialog-copy" class="confirm-copy">This permanently removes the tear sheet and trace events from SQLite.</p>
+    <form method="dialog" class="confirm-actions">
+      <button type="submit" value="cancel" class="btn-secondary" autofocus>Cancel</button>
+      <button type="submit" value="delete" class="btn-danger">Delete</button>
+    </form>
+  </dialog>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>
