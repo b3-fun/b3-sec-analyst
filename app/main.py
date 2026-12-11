@@ -19,7 +19,7 @@ from app.edgar import search_companies_live
 from app.export import render_markdown_export
 from app.models import AnalysisCreateRequest, EvalRequest, RenderCardRequest
 from app.pipeline import ForensicsPipeline
-from app.quant_math import evaluate_financial_math
+from app.quant_math import build_financial_svg_chart, evaluate_financial_math
 from app.render_card import build_tear_sheet_card_html
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -182,6 +182,20 @@ def create_app(
         item = store.get_analysis(analysis_id)
         if item is None:
             raise HTTPException(status_code=404, detail=f"Analysis '{analysis_id}' not found.")
+        payload = item.get("payload")
+        if (
+            item.get("status") == "completed"
+            and isinstance(payload, dict)
+            and isinstance(payload.get("periods"), list)
+            and payload["periods"]
+        ):
+            ticker = str(item.get("ticker") or payload.get("ticker") or "")
+            currency = str(item.get("currency") or payload.get("currency") or "USD")
+            payload["svg_chart"] = build_financial_svg_chart(
+                payload["periods"],
+                ticker=ticker,
+                currency=currency,
+            )
         return JSONResponse(content=item, headers=NO_CACHE_HEADERS)
 
     @app.get("/api/analyses/{analysis_id}/stream")
@@ -324,6 +338,22 @@ def create_app(
         return FileResponse(
             STATIC_DIR / "b3iq-ui.css",
             media_type="text/css; charset=utf-8",
+            headers=NO_CACHE_HEADERS,
+        )
+
+    @app.get("/manrope.woff2")
+    async def serve_manrope_font() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "manrope.woff2",
+            media_type="font/woff2",
+            headers=NO_CACHE_HEADERS,
+        )
+
+    @app.get("/geist-mono.woff2")
+    async def serve_geist_mono_font() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "geist-mono.woff2",
+            media_type="font/woff2",
             headers=NO_CACHE_HEADERS,
         )
 

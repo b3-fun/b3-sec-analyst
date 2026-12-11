@@ -4,6 +4,19 @@
   const CURRENCY_SYMBOLS = { USD: "$", EUR: "€", GBP: "£", JPY: "¥" };
   const STAGE_ORDER = ["resolve", "xbrl_fx", "filings_ir", "python_sandbox", "synthesis", "persist"];
 
+  const ICON_CHECK_12 =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m5.5 8.2 1.7 1.7 3.3-3.5"/></svg>';
+  const ICON_ALERT_12 =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.25 14 13H2L8 2.25Z"/><path d="M8 6.25v3M8 11.25h.01"/></svg>';
+  const ICON_INFO_12 =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.25v3.5M8 5h.01"/></svg>';
+  const ICON_TREND_UP_12 =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11 6.75 7.25 9.25 9.75 13 6M10 6h3v3"/></svg>';
+  const ICON_TREND_DOWN_12 =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5 6.75 8.75 9.25 6.25 13 10M10 10h3V7"/></svg>';
+  const ICON_MINUS_12 =
+    '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 8h8"/></svg>';
+
   const state = {
     analyses: [],
     activeId: null,
@@ -15,9 +28,9 @@
     searchTimer: null,
     suggestions: [],
     activeSuggestionIdx: -1,
+    traceExpandedManual: false,
   };
 
-  // DOM helpers
   const $ = (id) => document.getElementById(id);
   const els = {
     sidebar: $("sidebar"),
@@ -28,8 +41,6 @@
     newAnalysisBtn: $("new-analysis-btn"),
     historyFilter: $("history-filter"),
     historyList: $("history-list"),
-    healthDot: $("health-dot"),
-    healthLabel: $("health-label"),
     demoBadge: $("demo-badge"),
     form: $("analysis-form"),
     tickerInput: $("ticker-input"),
@@ -42,17 +53,22 @@
     errorDetail: $("error-detail"),
     dismissError: $("dismiss-error"),
     tracePanel: $("trace-panel"),
+    traceStatusPill: $("trace-status-pill"),
     traceDot: $("trace-dot"),
     traceStatus: $("trace-status"),
     stageRail: $("stage-rail"),
     traceEvents: $("trace-events"),
     toggleTraceLog: $("toggle-trace-log"),
+    closeTracePanel: $("close-trace-panel"),
     emptyDesk: $("empty-desk"),
     tearSheet: $("tear-sheet"),
     sheetTicker: $("sheet-ticker"),
     sheetCompanyName: $("sheet-company-name"),
     sheetVerdict: $("sheet-verdict"),
     sheetMeta: $("sheet-meta"),
+    verifiedTraceBar: $("verified-trace-bar"),
+    verifiedChecksPill: $("verified-checks-pill"),
+    showTraceBtn: $("show-trace-btn"),
     kpiStrip: $("kpi-strip"),
     telemetryBar: $("telemetry-bar"),
     chartStage: $("chart-stage"),
@@ -130,6 +146,24 @@
     return d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
   }
 
+  function verdictMeta(raw) {
+    const code = String(raw || "WATCH").toUpperCase();
+    if (code === "CLEAN") {
+      return { tone: "success", label: "Clean", icon: ICON_CHECK_12 };
+    }
+    if (code === "ELEVATED_RISK" || code === "FAILED") {
+      return {
+        tone: "error",
+        label: code === "FAILED" ? "Failed" : "Elevated risk",
+        icon: ICON_ALERT_12,
+      };
+    }
+    if (code === "RUNNING" || code === "QUEUED") {
+      return { tone: "brand", label: code === "RUNNING" ? "Running" : "Queued", icon: "" };
+    }
+    return { tone: "warning", label: "Watch", icon: ICON_ALERT_12 };
+  }
+
   function renderSafeMarkdown(md) {
     const lines = String(md || "").replaceAll("\r\n", "\n").split("\n");
     const out = [];
@@ -180,7 +214,7 @@
     return out.join("\n");
   }
 
-  // Theme management synced across tabs via meta[name="color-scheme"]
+  // Theme management
   function applyTheme(scheme) {
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.content = scheme;
@@ -194,7 +228,7 @@
     try {
       localStorage.setItem("color-scheme", next);
     } catch (_) {
-      // ignore storage errors in private frames
+      // ignore storage errors
     }
   }
 
@@ -204,7 +238,6 @@
     }
   });
 
-  // Progressive enhancement fallback for <dialog closedby="any">
   function installDialogLightDismissFallback() {
     if ("closedBy" in HTMLDialogElement.prototype) return;
     const outside = (e, dialog) => {
@@ -222,7 +255,6 @@
     }
   }
 
-  // Error helpers
   function showError(title, detail) {
     els.errorTitle.textContent = title;
     els.errorDetail.textContent = detail;
@@ -233,22 +265,16 @@
     els.errorBanner.hidden = true;
   }
 
-  // Health check
+  // Health check (only surfaces Demo mode badge when applicable; zero leaked plumbing)
   async function checkHealth() {
     try {
       const res = await fetch("./healthz", { cache: "no-store" });
       const data = await res.json();
-      if (data.ok) {
-        els.healthDot.className = "status-dot ok";
-        els.healthLabel.textContent = `SQLite ${data.db} · v${data.version || "1.0"}`;
+      if (els.demoBadge) {
         els.demoBadge.hidden = !data.demo_mode;
-      } else {
-        els.healthDot.className = "status-dot err";
-        els.healthLabel.textContent = "DB unavailable";
       }
     } catch (_) {
-      els.healthDot.className = "status-dot err";
-      els.healthLabel.textContent = "Server offline";
+      // non-fatal
     }
   }
 
@@ -262,7 +288,6 @@
       renderHistory();
       return state.analyses;
     } catch (_) {
-      // non-fatal
       return [];
     }
   }
@@ -287,15 +312,7 @@
         const active = item.id === state.activeId ? " active" : "";
         const ticker = escapeHtml(item.ticker || item.query || "RUN");
         const name = escapeHtml(item.company_name || item.query || "");
-        const verdict = item.verdict || (item.status === "failed" ? "FAILED" : item.status.toUpperCase());
-        const vClass =
-          verdict === "CLEAN"
-            ? "verdict-CLEAN"
-            : verdict === "WATCH"
-            ? "verdict-WATCH"
-            : verdict === "ELEVATED_RISK" || verdict === "FAILED"
-            ? "verdict-ELEVATED_RISK"
-            : "";
+        const vm = verdictMeta(item.verdict || item.status);
         const kpiSnippet =
           item.headline_revenue !== null && item.headline_revenue !== undefined
             ? `${formatMoney(item.headline_revenue, item.currency)} · YoY ${formatPct(item.headline_yoy_pct, true)}`
@@ -305,11 +322,11 @@
           <div class="history-item${active}" role="listitem" data-id="${escapeHtml(item.id)}">
             <button type="button" class="history-item-main" data-open="${escapeHtml(item.id)}">
               <div class="history-top">
-                <span class="history-ticker mono">${ticker}</span>
-                <span class="history-verdict mono ${vClass}">${escapeHtml(verdict.replaceAll("_", " "))}</span>
+                <span class="history-ticker">${ticker}</span>
+                <span class="b3-pill history-verdict" data-tone="${vm.tone}">${vm.icon}<span>${escapeHtml(vm.label)}</span></span>
               </div>
               <div class="history-name">${name}</div>
-              <div class="history-meta mono">${escapeHtml(kpiSnippet)} · ${escapeHtml(item.currency || "USD")}</div>
+              <div class="history-meta">${escapeHtml(kpiSnippet)} · ${escapeHtml(item.currency || "USD")}</div>
             </button>
             <button type="button" class="history-del" data-delete="${escapeHtml(item.id)}" aria-label="Delete ${ticker} tear sheet" title="Delete tear sheet">
               <svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -354,7 +371,7 @@
           const ticker = c.tickers ? String(c.tickers).split(",")[0].trim() : `CIK ${c.cik}`;
           return `
             <li class="suggestion-item" role="option" data-idx="${idx}" aria-selected="false">
-              <span><span class="suggestion-ticker mono">${escapeHtml(ticker)}</span>${escapeHtml(c.name)}</span>
+              <span><span class="suggestion-ticker">${escapeHtml(ticker)}</span>${escapeHtml(c.name)}</span>
               <span class="suggestion-cik mono">CIK ${escapeHtml(c.cik)}</span>
             </li>
           `;
@@ -379,14 +396,27 @@
     }
   }
 
-  function resetTraceUI() {
+  function setTraceStatus(mode) {
+    if (mode === "running") {
+      els.traceStatusPill.dataset.tone = "brand";
+      els.traceStatusPill.innerHTML = '<span class="b3-live-dot is-brand" aria-hidden="true"></span><span>Streaming</span>';
+    } else if (mode === "done") {
+      els.traceStatusPill.dataset.tone = "success";
+      els.traceStatusPill.innerHTML = `${ICON_CHECK_12}<span>6/6 checks verified</span>`;
+    } else {
+      els.traceStatusPill.dataset.tone = "error";
+      els.traceStatusPill.innerHTML = `${ICON_ALERT_12}<span>Failed</span>`;
+    }
+  }
+
+  function resetTraceUI({ showPanel = true } = {}) {
     state.seenEventSeqs.clear();
-    els.tracePanel.hidden = false;
+    els.tracePanel.hidden = !showPanel;
     els.traceEvents.innerHTML = "";
     els.traceEvents.hidden = false;
-    els.toggleTraceLog.textContent = "Hide Log";
-    els.traceDot.className = "pulse-dot running";
-    els.traceStatus.textContent = "STREAMING";
+    els.toggleTraceLog.textContent = "Hide log";
+    els.closeTracePanel.hidden = true;
+    setTraceStatus("running");
     for (const li of els.stageRail.querySelectorAll("li")) {
       li.className = "";
     }
@@ -425,33 +455,38 @@
     els.traceEvents.scrollTop = els.traceEvents.scrollHeight;
   }
 
+  function syncTraceToggleUI() {
+    const visible = !els.tracePanel.hidden;
+    els.showTraceBtn.textContent = visible ? "Hide trace" : "Show trace";
+    els.closeTracePanel.hidden = !visible || !state.activeAnalysis || state.activeAnalysis.status !== "completed";
+  }
+
   function subscribeToStream(analysisId) {
     closeEventSource();
-    resetTraceUI();
+    state.traceExpandedManual = false;
+    resetTraceUI({ showPanel: true });
     let finalized = false;
 
     const finalizeCompleted = async () => {
       if (finalized) return;
       finalized = true;
-      els.traceDot.className = "pulse-dot done";
-      els.traceStatus.textContent = "VERIFIED";
+      setTraceStatus("done");
       els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
+      els.runBtn.querySelector(".btn-label").textContent = "Run forensics";
       closeEventSource();
       await loadHistory();
-      await openAnalysis(analysisId, { keepTrace: true });
+      await openAnalysis(analysisId);
     };
 
     const finalizeFailed = async (errObj, fallbackMsg) => {
       if (finalized) return;
       finalized = true;
-      els.traceDot.className = "pulse-dot failed";
-      els.traceStatus.textContent = "FAILED";
+      setTraceStatus("failed");
       els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
+      els.runBtn.querySelector(".btn-label").textContent = "Run forensics";
       const err = errObj || {};
       showError(
-        `Forensics Error (${err.code || "upstream_error"})`,
+        `Forensics error (${err.code || "upstream_error"})`,
         err.detail || fallbackMsg || "Upstream B3IQ call failed."
       );
       closeEventSource();
@@ -495,11 +530,10 @@
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED && finalized) {
         els.runBtn.disabled = false;
-        els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
+        els.runBtn.querySelector(".btn-label").textContent = "Run forensics";
       }
     };
 
-    // Lightweight polling fallback guarantees live trace & completion behind SSE-buffering proxies.
     state.pollTimer = setInterval(async () => {
       if (finalized || state.activeId !== analysisId) return;
       try {
@@ -513,7 +547,7 @@
           await finalizeFailed(analysis.error, "Analysis failed.");
         }
       } catch (_) {
-        // ignore transient poll failures while stream is active
+        // ignore transient poll failures
       }
     }, 1200);
   }
@@ -556,16 +590,17 @@
       subscribeToStream(data.id);
     } catch (err) {
       els.runBtn.disabled = false;
-      els.runBtn.querySelector(".btn-label").textContent = "Run Forensics";
+      els.runBtn.querySelector(".btn-label").textContent = "Run forensics";
       showError("Could not start analysis", err.message || String(err));
     }
   }
 
   // Open & Render Complete Tear Sheet
-  async function openAnalysis(analysisId, opts = {}) {
+  async function openAnalysis(analysisId) {
     clearError();
     closeEventSource();
     state.activeId = analysisId;
+    state.traceExpandedManual = false;
     renderHistory();
     closeMobileSidebar();
 
@@ -585,29 +620,27 @@
       if (analysis.status === "failed") {
         els.emptyDesk.hidden = true;
         els.tearSheet.hidden = true;
-        resetTraceUI();
+        resetTraceUI({ showPanel: true });
         (analysis.events || []).forEach(appendTraceEvent);
-        els.traceDot.className = "pulse-dot failed";
-        els.traceStatus.textContent = "FAILED";
+        setTraceStatus("failed");
         const err = analysis.error || {};
-        showError(`Run Failed (${err.code || "error"})`, err.detail || "Analysis did not complete.");
+        showError(`Run failed (${err.code || "error"})`, err.detail || "Analysis did not complete.");
         return;
       }
 
-      if (opts.keepTrace) {
-        els.tracePanel.hidden = false;
-      } else if (analysis.events && analysis.events.length) {
-        resetTraceUI();
+      // Completed runs collapse the 6-step trace panel by default into the quiet verified bar in the header
+      if (analysis.events && analysis.events.length) {
+        resetTraceUI({ showPanel: false });
         analysis.events.forEach(appendTraceEvent);
-        els.traceDot.className = "pulse-dot done";
-        els.traceStatus.textContent = "VERIFIED";
-        els.traceEvents.hidden = true;
-        els.toggleTraceLog.textContent = "Show Log";
+        setTraceStatus("done");
+        els.traceEvents.hidden = false;
+        els.toggleTraceLog.textContent = "Hide log";
       } else {
         els.tracePanel.hidden = true;
       }
 
       renderTearSheet(analysis);
+      syncTraceToggleUI();
     } catch (err) {
       showError("Failed to load tear sheet", err.message || String(err));
     }
@@ -629,27 +662,33 @@
 
     const cur = kpis.currency || analysis.currency || "USD";
     const verdict = memo.verdict || analysis.verdict || "WATCH";
+    const vm = verdictMeta(verdict);
 
     els.emptyDesk.hidden = true;
     els.tearSheet.hidden = false;
 
     els.sheetTicker.textContent = company.ticker || analysis.ticker || "N/A";
     els.sheetCompanyName.textContent = company.name || analysis.company_name || "Unknown Issuer";
-    els.sheetVerdict.textContent = verdict.replaceAll("_", " ");
-    els.sheetVerdict.className = `verdict-pill mono verdict-${verdict}`;
+    els.sheetVerdict.dataset.tone = vm.tone;
+    els.sheetVerdict.innerHTML = `${vm.icon}<span>${escapeHtml(vm.label)}</span>`;
 
     const metaParts = [
       `CIK ${company.cik || analysis.cik || "—"}`,
-      company.sic ? `SIC ${company.sic} (${company.sic_description || ""})` : null,
+      company.sic ? `SIC ${company.sic}${company.sic_description ? ` (${company.sic_description})` : ""}` : null,
       company.category || null,
       company.fiscal_year_end ? `FYE ${company.fiscal_year_end}` : null,
-      p.timing && p.timing.total_ms ? `Completed in ${(p.timing.total_ms / 1000).toFixed(1)}s` : null,
     ].filter(Boolean);
     els.sheetMeta.textContent = metaParts.join(" · ");
 
+    const durationText = p.timing && p.timing.total_ms ? ` · ${(p.timing.total_ms / 1000).toFixed(1)}s` : "";
+    const hasEvents = Array.isArray(analysis.events) && analysis.events.length > 0;
+    els.verifiedChecksPill.innerHTML = `${ICON_CHECK_12}<span>6/6 checks verified${escapeHtml(durationText)}</span>`;
+    els.showTraceBtn.hidden = !hasEvents;
+    els.verifiedTraceBar.hidden = false;
+
     els.exportMdLink.href = `./api/analyses/${encodeURIComponent(analysis.id)}/export.md`;
 
-    // 5-Tile KPI Strip
+    // Unified 5-Tile Headline KPI Strip (Manrope 600 26px proportional-nums)
     const yoy = kpis.yoy_revenue_growth_pct;
     const yoyClass = yoy === null || yoy === undefined ? "" : yoy >= 0 ? " pos" : " neg";
     const opBps = kpis.yoy_op_margin_bps;
@@ -660,57 +699,80 @@
 
     const kpiTiles = [
       {
-        label: `REVENUE (${cur})`,
+        label: `Revenue (${cur})`,
         value: formatMoney(kpis.revenue_display, cur),
         cls: "",
         sub: kpis.period_basis || kpis.latest_fy_label || "Latest FY",
       },
       {
-        label: "YOY REVENUE GROWTH",
+        label: "YoY growth",
         value: formatPct(yoy, true),
         cls: yoyClass,
-        sub: `Latest FY end ${kpis.latest_period_end || "—"}`,
+        sub: `FY end ${kpis.latest_period_end || "—"}`,
       },
       {
-        label: "OPERATING MARGIN",
+        label: "Operating margin",
         value: formatPct(kpis.operating_margin_pct),
         cls: "",
         sub: opSub,
       },
       {
-        label: "NET MARGIN",
+        label: "Net margin",
         value: formatPct(kpis.net_margin_pct),
         cls: "",
-        sub: `FCF Conv ${formatPct(kpis.fcf_conversion_pct)}`,
+        sub: `FCF conv ${formatPct(kpis.fcf_conversion_pct)}`,
       },
       {
-        label: `CASH POSITION (${cur})`,
+        label: `Cash position (${cur})`,
         value: formatMoney(kpis.cash_display, cur),
         cls: "",
-        sub: `Cash / Assets ${formatPct(kpis.cash_to_assets_pct)}`,
+        sub: `${formatPct(kpis.cash_to_assets_pct)} of assets`,
       },
     ];
 
     els.kpiStrip.innerHTML = kpiTiles
       .map(
         (k) => `
-        <div class="kpi-card">
-          <div class="kpi-label mono">${escapeHtml(k.label)}</div>
-          <div class="kpi-value${k.cls}">${escapeHtml(k.value)}</div>
+        <div class="kpi-cell">
+          <div class="b3-label">${escapeHtml(k.label)}</div>
+          <div class="b3-kpi${k.cls}">${escapeHtml(k.value)}</div>
           <div class="kpi-sub">${escapeHtml(k.sub)}</div>
         </div>
       `
       )
       .join("");
 
-    // Secondary Forensics Telemetry Strip
+    // Compact 6-Column Secondary Ratios Hairline Strip (fixing ALTMAN Z''-SCORE -> Altman Z″)
+    const zoneLabel = (raw) => {
+      const z = String(raw || "").toLowerCase();
+      if (z === "safe_zone") return "Safe";
+      if (z === "grey_zone") return "Grey";
+      if (z === "distress_zone") return "Distress";
+      return "";
+    };
+    const r40Basis = String(kpis.rule_of_40_basis || "").includes("FCF") ? "FCF" : "Op";
     const telemetryItems = [
-      ["FREE CASH FLOW", `${formatMoney(kpis.fcf_display, cur)} (${formatPct(kpis.fcf_margin_pct)})`],
-      ["RULE-OF-40", kpis.rule_of_40 !== null && kpis.rule_of_40 !== undefined ? `${Number(kpis.rule_of_40).toFixed(1)} (${kpis.rule_of_40_basis})` : "N/A"],
-      ["ALTMAN Z''-SCORE", kpis.altman_z_double_prime !== null && kpis.altman_z_double_prime !== undefined ? `${Number(kpis.altman_z_double_prime).toFixed(2)} · ${String(kpis.altman_zone || "").replace("_", " ")}` : "N/A"],
-      ["SBC % REVENUE", formatPct(kpis.sbc_pct_revenue)],
-      ["SHARE DILUTION YOY", formatPct(kpis.yoy_share_dilution_pct, true)],
-      ["CURRENT RATIO", kpis.current_ratio !== null && kpis.current_ratio !== undefined ? `${Number(kpis.current_ratio).toFixed(2)}x` : "N/A"],
+      ["Free cash flow", `${formatMoney(kpis.fcf_display, cur)} (${formatPct(kpis.fcf_margin_pct)})`],
+      [
+        "Rule of 40",
+        kpis.rule_of_40 !== null && kpis.rule_of_40 !== undefined
+          ? `${Number(kpis.rule_of_40).toFixed(1)} (${r40Basis})`
+          : "N/A",
+      ],
+      [
+        "Altman Z\u2033",
+        kpis.altman_z_double_prime !== null && kpis.altman_z_double_prime !== undefined
+          ? `${Number(kpis.altman_z_double_prime).toFixed(2)}${zoneLabel(kpis.altman_zone) ? ` · ${zoneLabel(kpis.altman_zone)}` : ""}`
+          : "N/A",
+      ],
+      ["SBC % rev", formatPct(kpis.sbc_pct_revenue)],
+      ["Share dilution", formatPct(kpis.yoy_share_dilution_pct, true)],
+      [
+        "Current ratio",
+        kpis.current_ratio !== null && kpis.current_ratio !== undefined
+          ? `${Number(kpis.current_ratio).toFixed(2)}×`
+          : "N/A",
+      ],
     ];
     els.telemetryBar.innerHTML = telemetryItems
       .map(
@@ -725,27 +787,39 @@
 
     // SVG Chart
     els.chartStage.innerHTML = p.svg_chart || "";
-    els.chartBadge.textContent = audit.verified_in_sandbox ? "PYTHON SANDBOX SVG" : "DETERMINISTIC PYTHON SVG";
+    els.chartBadge.textContent = audit.verified_in_sandbox ? "Sandbox verified" : "Deterministic SVG";
     els.fxBadge.textContent =
       cur !== "USD" && fx.rate
         ? `ECB FX 1 USD = ${Number(fx.rate).toFixed(4)} ${cur} (${fx.date || ""})`
-        : "NATIVE SEC EDGAR USD";
+        : "SEC EDGAR · USD";
 
-    // Red-Flag Checklist
-    els.flagsCount.textContent = `${flags.length} CHECK${flags.length === 1 ? "" : "S"}`;
+    // Red-Flag & Footnote Checklist — clean .b3-rows hairlines, zero left borders
+    els.flagsCount.textContent = `${flags.length} check${flags.length === 1 ? "" : "s"}`;
     els.flagsList.innerHTML = flags
       .map((fl) => {
         const sev = String(fl.severity || "info").toLowerCase();
-        const src = fl.source === "python_xbrl" ? "Python XBRL" : "Filing Review";
+        const sevMeta =
+          sev === "high"
+            ? { tone: "error", label: "High", icon: ICON_ALERT_12 }
+            : sev === "medium"
+            ? { tone: "warning", label: "Medium", icon: ICON_ALERT_12 }
+            : sev === "low"
+            ? { tone: "brand", label: "Low", icon: ICON_INFO_12 }
+            : { tone: "success", label: "Clear", icon: ICON_CHECK_12 };
+        const src = fl.source === "python_xbrl" ? "Python XBRL" : "Filing review";
+        const refText = fl.metric_ref ? `<div class="flag-ref mono">${escapeHtml(fl.metric_ref)}</div>` : "";
         return `
-          <li class="flag-item sev-${escapeHtml(sev)}">
-            <div class="flag-top mono">
-              <span class="flag-sev">${escapeHtml(sev.toUpperCase())} · ${escapeHtml(fl.category || "Forensics")}</span>
-              <span class="muted-tag">${escapeHtml(src)}</span>
+          <li class="flag-item">
+            <div class="flag-top">
+              <div class="flag-lead">
+                <span class="b3-pill" data-tone="${sevMeta.tone}">${sevMeta.icon}<span>${sevMeta.label}</span></span>
+                <span class="flag-cat">${escapeHtml(fl.category || "Forensics")}</span>
+              </div>
+              <span class="flag-src">${escapeHtml(src)}</span>
             </div>
             <div class="flag-title">${escapeHtml(fl.title || "")}</div>
             <div class="flag-evidence">${escapeHtml(fl.evidence || "")}</div>
-            <div class="flag-ref mono">${escapeHtml(fl.metric_ref || "")}</div>
+            ${refText}
           </li>
         `;
       })
@@ -754,8 +828,8 @@
     // Multi-Period XBRL Table
     els.xbrlTableUnit.textContent = cur;
     els.restatementBadge.textContent = restatements.length
-      ? `${restatements.length} XBRL REVISION(S) FLAGGED`
-      : `${periods.length} FY PERIODS VERIFIED`;
+      ? `${restatements.length} XBRL revision${restatements.length === 1 ? "" : "s"} flagged`
+      : `${periods.length} FY periods verified`;
 
     if (!periods.length) {
       els.xbrlTableBody.innerHTML = `<tr><td colspan="10">No annual XBRL periods available.</td></tr>`;
@@ -767,14 +841,14 @@
           const gCls = g === null || g === undefined ? "" : g >= 0 ? " cell-pos" : " cell-neg";
           return `
             <tr>
-              <th scope="row">${escapeHtml(row.label)} <span class="muted-tag">${escapeHtml(row.period_end || "")}</span></th>
+              <th scope="row">${escapeHtml(row.label)}<span class="period-date">${escapeHtml(row.period_end || "")}</span></th>
               <td class="num" data-label="Revenue">${escapeHtml(formatMoney(row.revenue_display, cur))}</td>
               <td class="num${gCls}" data-label="YoY %">${escapeHtml(formatPct(g, true))}</td>
               <td class="num" data-label="Gross %">${escapeHtml(formatPct(row.gross_margin_pct))}</td>
               <td class="num" data-label="Op %">${escapeHtml(formatPct(row.operating_margin_pct))}</td>
               <td class="num" data-label="Net %">${escapeHtml(formatPct(row.net_margin_pct))}</td>
               <td class="num" data-label="FCF">${escapeHtml(formatMoney(row.fcf_display, cur))}</td>
-              <td class="num" data-label="FCF Conv">${escapeHtml(formatPct(row.fcf_conversion_pct))}</td>
+              <td class="num" data-label="FCF conv">${escapeHtml(formatPct(row.fcf_conversion_pct))}</td>
               <td class="num" data-label="SBC %">${escapeHtml(formatPct(row.sbc_pct_revenue))}</td>
               <td class="num" data-label="Cash">${escapeHtml(formatMoney(row.cash_display, cur))}</td>
             </tr>
@@ -784,55 +858,61 @@
     }
 
     // Memo
-    els.memoModelTag.textContent = memo.model ? `MODEL: ${memo.model}` : "";
+    els.memoModelTag.textContent = memo.model ? `Model · ${memo.model}` : "";
     els.execCallout.textContent = memo.executive_summary || analysis.executive_summary || "";
     els.memoBody.innerHTML = renderSafeMarkdown(memo.markdown || "");
 
-    // Risk-Factor Shifts
+    // Risk-Factor Shifts — clean .b3-rows hairlines
     els.shiftsList.innerHTML = shifts.length
       ? shifts
           .map((s) => {
             const dir = String(s.direction || "unchanged").toLowerCase();
+            const dirMeta =
+              dir === "escalated" || dir === "new"
+                ? { tone: "warning", label: dir === "new" ? "New" : "Escalated", icon: ICON_TREND_UP_12 }
+                : dir === "reduced"
+                ? { tone: "success", label: "Reduced", icon: ICON_TREND_DOWN_12 }
+                : { tone: "quiet", label: "Unchanged", icon: ICON_MINUS_12 };
             const linkHtml = s.index_url
-              ? `<a href="${escapeHtml(s.index_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.filing_ref || "EDGAR Index")} ↗</a>`
+              ? `<a href="${escapeHtml(s.index_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.filing_ref || "EDGAR index")} ↗</a>`
               : `<span>${escapeHtml(s.filing_ref || "No recent hits")}</span>`;
             return `
-              <div class="shift-row">
+              <li class="shift-row">
                 <div class="shift-head">
                   <span class="shift-topic">${escapeHtml(s.topic || "")}</span>
-                  <span class="shift-dir mono dir-${escapeHtml(dir)}">${escapeHtml(dir)}</span>
+                  <span class="b3-pill" data-tone="${dirMeta.tone}">${dirMeta.icon}<span>${dirMeta.label}</span></span>
                 </div>
-                <div class="shift-counts mono">
+                <div class="shift-counts">
                   <span>12m: <strong>${escapeHtml(s.recent_12m_hits)}</strong> vs prior: <strong>${escapeHtml(s.prior_12m_hits)}</strong></span>
                   ${linkHtml}
                 </div>
-              </div>
+              </li>
             `;
           })
           .join("")
-      : `<div class="muted-tag mono">No risk-factor probes recorded.</div>`;
+      : `<li class="shift-row"><span class="b3-label">No risk-factor probes recorded.</span></li>`;
 
-    // Filings & IR Excerpts
-    els.filingsCount.textContent = `${filings.length} FILINGS`;
+    // Filings & IR Excerpts — clean .b3-rows hairlines
+    els.filingsCount.textContent = `${filings.length} filing${filings.length === 1 ? "" : "s"}`;
     els.filingsList.innerHTML = filings.length
       ? filings
           .slice(0, 10)
           .map((f) => {
             const link = f.index_url
-              ? `<a class="filing-link mono" href="${escapeHtml(f.index_url)}" target="_blank" rel="noopener noreferrer">EDGAR ↗</a>`
-              : `<span class="muted-tag mono">${escapeHtml(f.accession_number || "")}</span>`;
+              ? `<a class="filing-link" href="${escapeHtml(f.index_url)}" target="_blank" rel="noopener noreferrer">EDGAR ↗</a>`
+              : `<span class="b3-label mono">${escapeHtml(f.accession_number || "")}</span>`;
             return `
               <li class="filing-row">
                 <div>
-                  <span class="filing-form-tag mono">${escapeHtml(f.form || "")}</span>
-                  <span class="mono">${escapeHtml(f.filing_date || "")}</span>
+                  <span class="filing-form-tag">${escapeHtml(f.form || "")}</span>
+                  <span class="filing-date">${escapeHtml(f.filing_date || "")}</span>
                 </div>
                 ${link}
               </li>
             `;
           })
           .join("")
-      : `<li class="filing-row"><span class="muted-tag">No matching filings indexed.</span></li>`;
+      : `<li class="filing-row"><span class="b3-label">No matching filings indexed.</span></li>`;
 
     if (irExcerpts.length) {
       els.irSection.hidden = false;
@@ -840,7 +920,7 @@
         .map(
           (ir) => `
           <li class="ir-card">
-            <a href="${escapeHtml(ir.url || "#")}" target="_blank" rel="noopener noreferrer">${escapeHtml(ir.title || ir.url || "IR Source")} ↗</a>
+            <a href="${escapeHtml(ir.url || "#")}" target="_blank" rel="noopener noreferrer">${escapeHtml(ir.title || ir.url || "IR source")} ↗</a>
             <p>${escapeHtml(String(ir.excerpt || "").slice(0, 220))}…</p>
           </li>
         `
@@ -858,14 +938,17 @@
     const audit = p.audit_log || {};
     const tags = p.tags_used || {};
 
-    els.auditMetaLine.textContent = `${audit.execution_mode || "verified"} · egress: ${audit.egress_policy || "deny"}`;
+    els.auditMetaLine.textContent = `${audit.execution_mode || "verified"} · egress ${audit.egress_policy || "deny"}`;
     els.auditBadges.innerHTML = [
-      ["SANDBOX ID", audit.sandbox_id || "local"],
-      ["EGRESS", audit.egress_policy || "deny"],
-      ["DURATION", audit.duration_ms ? `${audit.duration_ms} ms` : "—"],
-      ["CLEANUP", audit.sandbox_deleted ? "DELETED" : "PENDING"],
+      ["Sandbox ID", audit.sandbox_id || "local"],
+      ["Egress", audit.egress_policy || "deny"],
+      ["Duration", audit.duration_ms ? `${audit.duration_ms} ms` : "—"],
+      ["Cleanup", audit.sandbox_deleted ? "Deleted" : "Pending"],
     ]
-      .map(([k, v]) => `<div class="audit-pill"><span>${escapeHtml(k)}</span>${escapeHtml(v)}</div>`)
+      .map(
+        ([k, v]) =>
+          `<div class="audit-cell"><span class="b3-label">${escapeHtml(k)}</span><span class="audit-cell-val mono">${escapeHtml(v)}</span></div>`
+      )
       .join("");
 
     els.auditStdout.textContent = audit.stdout || "(no stdout recorded)";
@@ -891,8 +974,8 @@
     const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 
     els.renderActions.hidden = true;
-    els.renderMetaLine.textContent = "Calling B3IQ Render (/v1/render/screenshots)…";
-    els.renderStage.innerHTML = `<div class="mono muted-tag">Rendering 2x tear-sheet card…</div>`;
+    els.renderMetaLine.textContent = "Calling B3IQ Render…";
+    els.renderStage.innerHTML = `<div class="b3-label">Rendering 2× tear-sheet card…</div>`;
     els.renderDialog.showModal();
 
     try {
@@ -914,7 +997,7 @@
         els.renderCopyUrl.dataset.url = card.url;
         els.renderActions.hidden = false;
       } else if (card.html_preview) {
-        els.renderMetaLine.textContent = "Demo HTML preview (live deploys capture 2x PNG via B3IQ Render)";
+        els.renderMetaLine.textContent = "Demo HTML preview (live deploys capture 2× PNG via B3IQ Render)";
         const iframe = document.createElement("iframe");
         iframe.className = "render-iframe";
         iframe.setAttribute("sandbox", "");
@@ -922,7 +1005,7 @@
         els.renderStage.innerHTML = "";
         els.renderStage.appendChild(iframe);
       } else {
-        els.renderStage.innerHTML = `<div class="mono muted-tag">Render succeeded without a signed artifact URL.</div>`;
+        els.renderStage.innerHTML = `<div class="b3-label">Render succeeded without a signed artifact URL.</div>`;
       }
     } catch (err) {
       els.renderMetaLine.textContent = "B3IQ Render error";
@@ -941,7 +1024,6 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  // Mobile sidebar controls
   function openMobileSidebar() {
     els.sidebar.classList.add("open");
     els.sidebarScrim.hidden = false;
@@ -963,6 +1045,16 @@
   els.renderCardBtn.addEventListener("click", triggerRenderCard);
   els.exportJsonBtn.addEventListener("click", exportJson);
 
+  els.showTraceBtn.addEventListener("click", () => {
+    els.tracePanel.hidden = !els.tracePanel.hidden;
+    syncTraceToggleUI();
+  });
+
+  els.closeTracePanel.addEventListener("click", () => {
+    els.tracePanel.hidden = true;
+    syncTraceToggleUI();
+  });
+
   els.newAnalysisBtn.addEventListener("click", () => {
     closeEventSource();
     state.activeId = null;
@@ -979,12 +1071,11 @@
 
   els.toggleTraceLog.addEventListener("click", () => {
     els.traceEvents.hidden = !els.traceEvents.hidden;
-    els.toggleTraceLog.textContent = els.traceEvents.hidden ? "Show Log" : "Hide Log";
+    els.toggleTraceLog.textContent = els.traceEvents.hidden ? "Show log" : "Hide log";
   });
 
   els.historyFilter.addEventListener("input", renderHistory);
 
-  // Quick ticker chips
   for (const chip of document.querySelectorAll(".chip[data-ticker]")) {
     chip.addEventListener("click", () => {
       els.tickerInput.value = chip.dataset.ticker || "";
@@ -992,7 +1083,6 @@
     });
   }
 
-  // Debounced EDGAR company autocomplete
   els.tickerInput.addEventListener("input", () => {
     clearTimeout(state.searchTimer);
     const val = els.tickerInput.value.trim();
@@ -1020,7 +1110,6 @@
     }
   });
 
-  // History list clicks & delete confirmation
   els.historyList.addEventListener("click", (e) => {
     const delBtn = e.target.closest("[data-delete]");
     if (delBtn) {
@@ -1065,7 +1154,7 @@
       await navigator.clipboard.writeText(els.auditScript.textContent || "");
       els.copyScriptBtn.textContent = "Copied";
       setTimeout(() => {
-        els.copyScriptBtn.textContent = "Copy Script";
+        els.copyScriptBtn.textContent = "Copy script";
       }, 1400);
     } catch (_) {
       // ignore clipboard denial
@@ -1079,14 +1168,13 @@
       await navigator.clipboard.writeText(url);
       els.renderCopyUrl.textContent = "Copied URL";
       setTimeout(() => {
-        els.renderCopyUrl.textContent = "Copy Signed URL";
+        els.renderCopyUrl.textContent = "Copy signed URL";
       }, 1400);
     } catch (_) {
       // ignore
     }
   });
 
-  // Keyboard shortcuts: "/" focuses search, "Esc" closes suggestions
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const tag = (document.activeElement && document.activeElement.tagName) || "";
@@ -1100,7 +1188,6 @@
     }
   });
 
-  // Boot: auto-load the newest completed tear sheet if SQLite already has saved runs
   async function boot() {
     installDialogLightDismissFallback();
     void checkHealth();

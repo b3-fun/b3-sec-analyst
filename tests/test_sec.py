@@ -492,6 +492,20 @@ def test_healthz_and_static_assets(tmp_path: Path) -> None:
         assert css.headers["cache-control"] == "private, no-cache"
         assert "tabular-nums" in css.text
 
+        kit_css = tc.get("/b3iq-ui.css")
+        assert kit_css.status_code == 200
+        assert "text/css" in kit_css.headers["content-type"]
+
+        manrope = tc.get("/manrope.woff2")
+        assert manrope.status_code == 200
+        assert "font/woff2" in manrope.headers["content-type"]
+        assert manrope.content[:4] == b"wOF2"
+
+        geist = tc.get("/geist-mono.woff2")
+        assert geist.status_code == 200
+        assert "font/woff2" in geist.headers["content-type"]
+        assert geist.content[:4] == b"wOF2"
+
         js = tc.get("/app.js")
         assert js.status_code == 200
         assert js.headers["cache-control"] == "private, no-cache"

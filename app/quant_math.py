@@ -279,25 +279,30 @@ def build_financial_svg_chart(
     ticker: str,
     currency: str,
 ) -> str:
-    """Render a clean multi-period Revenue + Operating/Net Margin inline SVG chart."""
-    w, h = 760, 312
-    pad_l, pad_r, pad_t, pad_b = 76, 66, 52, 50
+    """Render a collision-free multi-period Revenue + Operating/Net Margin inline SVG chart."""
+    w, h = 760, 264
+    pad_l, pad_r, pad_t, pad_b = 64, 76, 30, 42
     plot_w = w - pad_l - pad_r
     plot_h = h - pad_t - pad_b
+    plot_r = w - pad_r
+    baseline_y = pad_t + plot_h
+    sans_font = "Manrope App, -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif"
+    mono_font = "Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace"
 
     display_periods = [p for p in periods if p.get("revenue_display") is not None][-6:]
     if not display_periods:
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
             f'role="img" aria-label="No multi-period XBRL revenue chart data available" class="forensics-chart">'
-            f'<rect width="{w}" height="{h}" rx="8" fill="#fafafa" stroke="#e4e4e7"/>'
-            f'<text x="{w // 2}" y="{h // 2}" fill="#71717a" font-family="ui-monospace, monospace" '
+            f'<rect width="{w}" height="{h}" rx="8" fill="#fafafa"/>'
+            f'<text x="{w // 2}" y="{h // 2}" fill="#71717a" font-family="{sans_font}" '
             f'font-size="13" text-anchor="middle">Insufficient multi-period XBRL revenue facts for chart</text>'
             f"</svg>"
         )
 
     revs = [float(p["revenue_display"]) for p in display_periods]
-    max_rev = max(max(revs), 1.0) * 1.18
+    # Scale bars cleanly into the lower ~72% of plot height to preserve breathing room for margin lines
+    max_rev = max(max(revs), 1.0) / 0.72
 
     margin_vals: list[float] = []
     for p in display_periods:
@@ -313,61 +318,17 @@ def build_financial_svg_chart(
         max_m = min_m + 20.0
 
     def y_rev(v: float) -> float:
-        return pad_t + plot_h - (max(0.0, v) / max_rev) * plot_h
+        return baseline_y - (max(0.0, v) / max_rev) * plot_h
 
     def y_margin(m: float) -> float:
-        return pad_t + plot_h - ((m - min_m) / (max_m - min_m)) * plot_h
+        return baseline_y - ((m - min_m) / (max_m - min_m)) * plot_h
 
     n = len(display_periods)
     slot_w = plot_w / max(n, 1)
-    bar_w = min(56.0, slot_w * 0.48)
+    bar_w = min(68.0, slot_w * 0.54)
 
-    lines: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
-        f'role="img" aria-label="{html_escape(ticker)} revenue and margin trajectory in {html_escape(currency)}" '
-        f'class="forensics-chart">',
-        f'<rect width="{w}" height="{h}" rx="8" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>',
-        f'<text x="{pad_l}" y="26" fill="#18181b" font-family="ui-sans-serif, system-ui, sans-serif" '
-        f'font-size="13" font-weight="600">{html_escape(ticker)} · Revenue ({html_escape(currency)}) &amp; Margin Trajectory</text>',
-        # Legend
-        f'<rect x="{w - 314}" y="16" width="10" height="10" rx="2" fill="#306aff"/>'
-        f'<text x="{w - 299}" y="25" fill="#52525b" font-family="ui-monospace, monospace" font-size="11">Revenue</text>'
-        f'<line x1="{w - 228}" y1="21" x2="{w - 210}" y2="21" stroke="#16a34a" stroke-width="2.5"/>'
-        f'<text x="{w - 204}" y="25" fill="#52525b" font-family="ui-monospace, monospace" font-size="11">Op Margin</text>'
-        f'<line x1="{w - 122}" y1="21" x2="{w - 104}" y2="21" stroke="#d97706" stroke-width="2.2" stroke-dasharray="4 2"/>'
-        f'<text x="{w - 98}" y="25" fill="#52525b" font-family="ui-monospace, monospace" font-size="11">Net Margin</text>',
-    ]
-
-    # Horizontal gridlines + dual axis labels
-    ticks = 4
-    for i in range(ticks + 1):
-        frac = i / ticks
-        gy = pad_t + plot_h - frac * plot_h
-        rv = frac * max_rev
-        mv = min_m + frac * (max_m - min_m)
-        lines.append(
-            f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{w - pad_r}" y2="{gy:.1f}" '
-            f'stroke="#e4e4e7" stroke-width="1"/>'
-        )
-        lines.append(
-            f'<text x="{pad_l - 8}" y="{gy + 4:.1f}" fill="#71717a" '
-            f'font-family="ui-monospace, monospace" font-size="10.5" text-anchor="end">'
-            f"{html_escape(format_compact_money(rv, currency))}</text>"
-        )
-        lines.append(
-            f'<text x="{w - pad_r + 8}" y="{gy + 4:.1f}" fill="#71717a" '
-            f'font-family="ui-monospace, monospace" font-size="10.5" text-anchor="start">'
-            f"{mv:.0f}%</text>"
-        )
-
-    # Zero line for margins if min_m < 0
-    if min_m < 0 < max_m:
-        zy = y_margin(0.0)
-        lines.append(
-            f'<line x1="{pad_l}" y1="{zy:.1f}" x2="{w - pad_r}" y2="{zy:.1f}" '
-            f'stroke="#a1a1aa" stroke-width="1" stroke-dasharray="3 3"/>'
-        )
-
+    # Pre-compute bar geometry and margin series so label collision avoidance has complete visibility
+    bars: list[dict[str, Any]] = []
     op_points: list[tuple[float, float, float]] = []
     net_points: list[tuple[float, float, float]] = []
 
@@ -375,36 +336,19 @@ def build_financial_svg_chart(
         cx = pad_l + slot_w * (idx + 0.5)
         rev = float(p["revenue_display"])
         by = y_rev(rev)
-        bh = max(2.0, pad_t + plot_h - by)
-        is_latest = idx == n - 1
-        bar_fill = "#306aff" if is_latest else "rgba(48, 106, 255, 0.28)"
-        bar_stroke = "#1d4ed8" if is_latest else "rgba(48, 106, 255, 0.55)"
-        label = str(p.get("label") or p.get("period_end", "")[:4])
-
-        lines.append(
-            f'<rect x="{cx - bar_w / 2:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" '
-            f'rx="4" fill="{bar_fill}" stroke="{bar_stroke}" stroke-width="1">'
-            f"<title>{html_escape(label)}: {html_escape(format_compact_money(rev, currency))}</title></rect>"
+        bh = max(2.0, baseline_y - by)
+        bars.append(
+            {
+                "idx": idx,
+                "cx": cx,
+                "rev": rev,
+                "by": by,
+                "bh": bh,
+                "is_latest": idx == n - 1,
+                "label": str(p.get("label") or p.get("period_end", "")[:4]),
+                "yoy": p.get("yoy_revenue_growth_pct"),
+            }
         )
-        lines.append(
-            f'<text x="{cx:.1f}" y="{max(pad_t + 10, by - 6):.1f}" fill="#18181b" '
-            f'font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" text-anchor="middle">'
-            f"{html_escape(format_compact_money(rev, currency))}</text>"
-        )
-        lines.append(
-            f'<text x="{cx:.1f}" y="{pad_t + plot_h + 18:.1f}" fill="#52525b" '
-            f'font-family="ui-monospace, monospace" font-size="11" text-anchor="middle">'
-            f"{html_escape(label)}</text>"
-        )
-        if p.get("yoy_revenue_growth_pct") is not None:
-            g = float(p["yoy_revenue_growth_pct"])
-            g_col = "#16a34a" if g >= 0 else "#dc2626"
-            g_txt = f"+{g:.1f}%" if g >= 0 else f"{g:.1f}%"
-            lines.append(
-                f'<text x="{cx:.1f}" y="{pad_t + plot_h + 33:.1f}" fill="{g_col}" '
-                f'font-family="ui-monospace, monospace" font-size="9.8" font-weight="600" text-anchor="middle">{g_txt}</text>'
-            )
-
         if p.get("operating_margin_pct") is not None:
             om = float(p["operating_margin_pct"])
             op_points.append((cx, y_margin(om), om))
@@ -412,38 +356,225 @@ def build_financial_svg_chart(
             nm = float(p["net_margin_pct"])
             net_points.append((cx, y_margin(nm), nm))
 
+    # Compute de-conflicted right-edge margin end-label positions (outside the rightmost bar at x = plot_r + 8)
+    op_end_y: float | None = op_points[-1][1] if op_points else None
+    net_end_y: float | None = net_points[-1][1] if net_points else None
+    if op_end_y is not None and net_end_y is not None:
+        if abs(op_end_y - net_end_y) < 15.0:
+            mid_y = (op_end_y + net_end_y) / 2.0
+            if op_end_y <= net_end_y:
+                op_end_y = max(pad_t + 8.0, mid_y - 7.5)
+                net_end_y = min(baseline_y - 4.0, mid_y + 7.5)
+            else:
+                net_end_y = max(pad_t + 8.0, mid_y - 7.5)
+                op_end_y = min(baseline_y - 4.0, mid_y + 7.5)
+
+    def _series_ys_at_x(pts: list[tuple[float, float, float]], xq: float) -> list[float]:
+        out: list[float] = []
+        for px, py, _ in pts:
+            if abs(px - xq) <= 1.0:
+                out.append(py)
+        for i in range(len(pts) - 1):
+            x1, y1, _ = pts[i]
+            x2, y2, _ = pts[i + 1]
+            if x1 <= xq <= x2 and x2 > x1:
+                t = (xq - x1) / (x2 - x1)
+                out.append(y1 + t * (y2 - y1))
+        return out
+
+    def _margin_ys_across_bar(cx: float) -> list[float]:
+        half = max(bar_w * 0.45, 22.0)
+        xs = (cx - half, cx, cx + half)
+        ys: list[float] = []
+        for xq in xs:
+            ys.extend(_series_ys_at_x(op_points, xq))
+            ys.extend(_series_ys_at_x(net_points, xq))
+        return ys
+
+    def _clearance(y_base: float, obstacle_ys: list[float]) -> float:
+        if not obstacle_ys:
+            return 999.0
+        y_mid = y_base - 4.0
+        return min(abs(y_mid - oy) for oy in obstacle_ys)
+
+    # Choose uniform label placement when all bars clear margin lines cleanly; else fall back per-bar
+    bar_obstacles = [_margin_ys_across_bar(b["cx"]) for b in bars]
+    all_above_clear = all(
+        (b["by"] - 7.0 >= pad_t + 11.0) and _clearance(b["by"] - 7.0, bar_obstacles[i]) >= 18.0
+        for i, b in enumerate(bars)
+    )
+    all_inside_bot_clear = bar_w >= 50.0 and all(
+        (
+            (b["bh"] >= 26.0 and _clearance(baseline_y - 9.0, bar_obstacles[i]) >= 18.0)
+            or (b["bh"] < 26.0 and _clearance(b["by"] - 7.0, bar_obstacles[i]) >= 14.0)
+        )
+        for i, b in enumerate(bars)
+    )
+
+    lines: list[str] = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
+        f'role="img" aria-label="{html_escape(ticker)} revenue and margin trajectory in {html_escape(currency)}" '
+        f'class="forensics-chart">',
+        f'<rect width="{w}" height="{h}" rx="8" fill="#fafafa"/>',
+        # Compact top legend (no duplicate chart title — card OvPanelHead carries the title)
+        f'<rect x="{pad_l}" y="11" width="9" height="9" rx="2" fill="#52525b"/>'
+        f'<text x="{pad_l + 14}" y="19" fill="#71717a" font-family="{sans_font}" font-size="11" font-weight="500">'
+        f"Revenue ({html_escape(currency)})</text>"
+        f'<rect x="{pad_l + 116}" y="11" width="9" height="9" rx="2" fill="#306aff"/>'
+        f'<text x="{pad_l + 130}" y="19" fill="#71717a" font-family="{sans_font}" font-size="11" font-weight="500">Latest FY</text>'
+        f'<line x1="{plot_r - 178}" y1="15.5" x2="{plot_r - 162}" y2="15.5" stroke="#16a34a" stroke-width="2.2" stroke-linecap="round"/>'
+        f'<text x="{plot_r - 156}" y="19" fill="#71717a" font-family="{sans_font}" font-size="11" font-weight="500">Op margin</text>'
+        f'<line x1="{plot_r - 82}" y1="15.5" x2="{plot_r - 66}" y2="15.5" stroke="#d97706" stroke-width="2" stroke-dasharray="4 2.5" stroke-linecap="round"/>'
+        f'<text x="{plot_r - 60}" y="19" fill="#71717a" font-family="{sans_font}" font-size="11" font-weight="500">Net margin</text>',
+    ]
+
+    # Horizontal gridlines + left revenue axis + non-colliding right % axis ticks
+    ticks = 4
+    for i in range(ticks + 1):
+        frac = i / ticks
+        gy = baseline_y - frac * plot_h
+        rv = frac * max_rev
+        mv = min_m + frac * (max_m - min_m)
+        stroke_col = "#d4d4d8" if i == 0 else "#e4e4e7"
+        lines.append(
+            f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{plot_r}" y2="{gy:.1f}" '
+            f'stroke="{stroke_col}" stroke-width="1"/>'
+        )
+        lines.append(
+            f'<text x="{pad_l - 8}" y="{gy + 3.5:.1f}" fill="#71717a" '
+            f'font-family="{mono_font}" font-size="10" text-anchor="end">'
+            f"{html_escape(format_compact_money(rv, currency))}</text>"
+        )
+        collides_end_label = (op_end_y is not None and abs(gy - op_end_y) < 14.0) or (
+            net_end_y is not None and abs(gy - net_end_y) < 14.0
+        )
+        if not collides_end_label:
+            lines.append(
+                f'<text x="{plot_r + 8}" y="{gy + 3.5:.1f}" fill="#a1a1aa" '
+                f'font-family="{mono_font}" font-size="10" text-anchor="start">'
+                f"{mv:.0f}%</text>"
+            )
+
+    # Zero line for margins if min_m < 0
+    if min_m < 0 < max_m:
+        zy = y_margin(0.0)
+        lines.append(
+            f'<line x1="{pad_l}" y1="{zy:.1f}" x2="{plot_r}" y2="{zy:.1f}" '
+            f'stroke="#a1a1aa" stroke-width="1" stroke-dasharray="3 3"/>'
+        )
+
+    # Draw revenue bars + X-axis years & YoY growth
+    label_specs: list[tuple[float, float, str, str, bool]] = []
+    for i, b in enumerate(bars):
+        cx = b["cx"]
+        by = b["by"]
+        bh = b["bh"]
+        rev = b["rev"]
+        is_latest = b["is_latest"]
+        bar_fill = "#306aff" if is_latest else "#52525b"
+        bar_stroke = "#0c3eff" if is_latest else "#3f3f46"
+        rev_text = format_compact_money(rev, currency)
+
+        lines.append(
+            f'<rect x="{cx - bar_w / 2:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{bh:.1f}" '
+            f'rx="4" fill="{bar_fill}" stroke="{bar_stroke}" stroke-width="1">'
+            f"<title>{html_escape(b['label'])}: {html_escape(rev_text)}</title></rect>"
+        )
+
+        # Pick collision-free revenue label coordinates
+        obs = bar_obstacles[i]
+        can_inside_top = bh >= 30.0 and bar_w >= 50.0
+        can_inside_bot = bh >= 26.0 and bar_w >= 50.0
+        if all_above_clear:
+            ly, lfill, lhalo = max(pad_t + 11.0, by - 7.0), "#3f3f46", True
+        elif all_inside_bot_clear and can_inside_bot:
+            ly, lfill, lhalo = baseline_y - 9.0, "#ffffff", False
+        else:
+            candidates: list[tuple[float, str, bool, float]] = []
+            y_abv = max(pad_t + 11.0, by - 7.0)
+            c_abv = _clearance(y_abv, obs)
+            if c_abv >= 18.0:
+                ly, lfill, lhalo = y_abv, "#3f3f46", True
+            elif can_inside_top and _clearance(by + 16.0, obs) >= 18.0:
+                ly, lfill, lhalo = by + 16.0, "#ffffff", False
+            elif can_inside_bot and _clearance(baseline_y - 9.0, obs) >= 18.0:
+                ly, lfill, lhalo = baseline_y - 9.0, "#ffffff", False
+            else:
+                candidates.append((y_abv, "#3f3f46", True, c_abv))
+                if can_inside_top:
+                    candidates.append((by + 16.0, "#ffffff", False, _clearance(by + 16.0, obs)))
+                if can_inside_bot:
+                    candidates.append((baseline_y - 9.0, "#ffffff", False, _clearance(baseline_y - 9.0, obs)))
+                best = max(candidates, key=lambda item: item[3])
+                ly, lfill, lhalo = best[0], best[1], best[2]
+
+        label_specs.append((cx, ly, rev_text, lfill, lhalo))
+
+        lines.append(
+            f'<text x="{cx:.1f}" y="{baseline_y + 16:.1f}" fill="#3f3f46" '
+            f'font-family="{sans_font}" font-size="11" font-weight="600" text-anchor="middle">'
+            f"{html_escape(b['label'])}</text>"
+        )
+        if b["yoy"] is not None:
+            g = float(b["yoy"])
+            g_col = "#006f31" if g >= 0 else "#bd1530"
+            g_txt = f"+{g:.1f}%" if g >= 0 else f"{g:.1f}%"
+            lines.append(
+                f'<text x="{cx:.1f}" y="{baseline_y + 30:.1f}" fill="{g_col}" '
+                f'font-family="{mono_font}" font-size="9.8" font-weight="600" text-anchor="middle">{g_txt}</text>'
+            )
+
+    # Render revenue labels before polylines so lines/dots always stay cleanly readable if ever adjacent
+    for lx, ly, ltxt, lfill, lhalo in label_specs:
+        halo_attr = ' stroke="#fafafa" stroke-width="3" paint-order="stroke"' if lhalo else ""
+        lines.append(
+            f'<text x="{lx:.1f}" y="{ly:.1f}" fill="{lfill}"{halo_attr} '
+            f'font-family="{sans_font}" font-size="10.2" font-weight="600" text-anchor="middle">'
+            f"{html_escape(ltxt)}</text>"
+        )
+
+    # Operating Margin polyline + points + clean right-margin callout outside plot area
     if len(op_points) >= 2:
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in op_points)
         lines.append(
-            f'<polyline fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linejoin="round" '
+            f'<polyline fill="none" stroke="#16a34a" stroke-width="2.2" stroke-linejoin="round" '
             f'stroke-linecap="round" points="{pts}"/>'
         )
     for idx, (x, y, val) in enumerate(op_points):
         lines.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" fill="#ffffff" stroke="#16a34a" stroke-width="2">'
-            f"<title>Operating Margin: {val:.1f}%</title></circle>"
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.8" fill="#ffffff" stroke="#16a34a" stroke-width="2">'
+            f"<title>Operating margin: {val:.1f}%</title></circle>"
         )
-        if idx == len(op_points) - 1:
+        if idx == len(op_points) - 1 and op_end_y is not None:
             lines.append(
-                f'<text x="{x + 8:.1f}" y="{y - 6:.1f}" fill="#15803d" '
-                f'font-family="ui-monospace, monospace" font-size="10.5" font-weight="600">{val:.1f}%</text>'
+                f'<line x1="{x + 5:.1f}" y1="{y:.1f}" x2="{plot_r + 4:.1f}" y2="{op_end_y:.1f}" '
+                f'stroke="#16a34a" stroke-width="1" stroke-dasharray="2 2" opacity="0.55"/>'
+            )
+            lines.append(
+                f'<text x="{plot_r + 8:.1f}" y="{op_end_y + 3.5:.1f}" fill="#006f31" '
+                f'font-family="{mono_font}" font-size="10.5" font-weight="600" text-anchor="start">{val:.1f}%</text>'
             )
 
+    # Net Margin polyline + points + clean right-margin callout outside plot area
     if len(net_points) >= 2:
         pts = " ".join(f"{x:.1f},{y:.1f}" for x, y, _ in net_points)
         lines.append(
-            f'<polyline fill="none" stroke="#d97706" stroke-width="2.1" stroke-dasharray="5 3" '
+            f'<polyline fill="none" stroke="#d97706" stroke-width="2.0" stroke-dasharray="5 3" '
             f'stroke-linejoin="round" stroke-linecap="round" points="{pts}"/>'
         )
     for idx, (x, y, val) in enumerate(net_points):
         lines.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.6" fill="#ffffff" stroke="#d97706" stroke-width="2">'
-            f"<title>Net Margin: {val:.1f}%</title></circle>"
+            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.4" fill="#ffffff" stroke="#d97706" stroke-width="2">'
+            f"<title>Net margin: {val:.1f}%</title></circle>"
         )
-        if idx == len(net_points) - 1:
+        if idx == len(net_points) - 1 and net_end_y is not None:
             lines.append(
-                f'<text x="{x + 8:.1f}" y="{y + 13:.1f}" fill="#b45309" '
-                f'font-family="ui-monospace, monospace" font-size="10.5">{val:.1f}%</text>'
+                f'<line x1="{x + 5:.1f}" y1="{y:.1f}" x2="{plot_r + 4:.1f}" y2="{net_end_y:.1f}" '
+                f'stroke="#d97706" stroke-width="1" stroke-dasharray="2 2" opacity="0.55"/>'
+            )
+            lines.append(
+                f'<text x="{plot_r + 8:.1f}" y="{net_end_y + 3.5:.1f}" fill="#805400" '
+                f'font-family="{mono_font}" font-size="10.5" font-weight="600" text-anchor="start">{val:.1f}%</text>'
             )
 
     lines.append("</svg>")
