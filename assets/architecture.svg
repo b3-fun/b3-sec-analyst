@@ -1,105 +1,108 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 320" width="960" height="320" fill="none" role="img" aria-label="sec-analyst B3IQ Architecture">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300" fill="none" role="img" aria-label="sec-analyst B3IQ Architecture">
   <title>sec-analyst — B3IQ Production Architecture</title>
   <defs>
-    <marker id="arrow-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M0.5 1 L7 4 L0.5 7 Z" fill="#4f75ff"/>
+    <marker id="arrow-cobalt" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1 1.5L8.5 5L1 8.5" fill="none" stroke="#306aff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="arrow-slate" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M0.5 1 L7 4 L0.5 7 Z" fill="#64749d"/>
+    <marker id="arrow-zinc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1 1.5L8.5 5L1 8.5" fill="none" stroke="#71717a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <linearGradient id="bg-grad" x1="0" y1="0" x2="960" y2="320" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0b1020"/>
-      <stop offset="100%" stop-color="#0d1429"/>
-    </linearGradient>
-    <linearGradient id="gw-grad" x1="230" y1="234" x2="462" y2="294" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#121e46"/>
-      <stop offset="100%" stop-color="#0e1736"/>
-    </linearGradient>
   </defs>
 
-  <!-- Outer Container -->
-  <rect x="1" y="1" width="958" height="318" rx="16" fill="url(#bg-grad)" stroke="#1f2a4a" stroke-width="1.5"/>
+  <!-- Light Zinc Architectural Canvas -->
+  <rect x="0.5" y="0.5" width="959" height="299" rx="16" fill="#f4f4f5" stroke="#e4e4e7" stroke-width="1"/>
 
-  <!-- Header -->
-  <rect x="24" y="18" width="22" height="22" rx="5" fill="#2450ff"/>
-  <text x="35" y="33" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700">B3</text>
-  <text x="56" y="34" fill="#eef1fa" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700" letter-spacing="-0.01em">sec-analyst</text>
-  <text x="146" y="34" fill="#7d89ad" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">· Autonomous SEC XBRL Forensics on B3IQ</text>
+  <!-- Header with B3IQ Geometric Brand Mark -->
+  <g transform="translate(20 14)">
+    <rect width="28" height="28" rx="7" fill="#306aff"/>
+    <g transform="translate(14 14) scale(0.076) translate(-160.41 -103.17)">
+      <path d="M231.076 91.958H237.162C243.305 91.958 247.826 91.4364 250.724 90.3931C253.738 89.3499 255.244 86.51 255.244 81.8734C255.244 76.5413 254.201 73.0638 252.115 71.441C250.028 69.7023 245.45 68.8329 238.379 68.8329H236.814L219.246 68.3113L204.287 68.8329C199.187 68.8329 195.303 69.7602 192.637 71.6149C190.087 73.3536 188.812 76.6572 188.812 81.5256V84.6553H156.124C156.124 70.7455 158.326 61.1245 162.731 55.7924C167.252 50.4603 174.265 47.3886 183.77 46.5772C193.391 45.6498 198.671 45.1282 203.076 45.0123C207.597 44.7805 213.393 44.6646 220.463 44.6646H225.158L250.376 45.1862C263.59 45.1862 273.153 47.4465 279.065 51.9672C285.093 56.372 288.106 64.9497 288.106 77.7004C288.106 81.4097 287.875 84.5394 287.411 87.0895C286.947 89.6397 285.904 92.1319 284.281 94.5661C282.774 96.8844 279.876 98.797 275.588 100.304C270.487 101.695 266.894 102.68 264.807 103.26C274.892 104.419 281.789 106.737 285.498 110.215C289.208 113.576 291.062 120.241 291.062 130.21C291.062 140.411 288.164 148.235 282.369 153.683C276.689 159.015 264.46 161.681 245.681 161.681H219.942L199.418 161.507C184.118 161.507 172.932 159.421 165.861 155.248C158.906 150.959 155.428 141.628 155.428 127.254L155.776 120.995H187.595C187.595 127.138 188.638 131.485 190.725 134.035C192.811 136.469 196.868 137.687 202.896 137.687L221.333 137.86H239.074L243.073 138.034C247.594 138.034 251.187 137.281 253.853 135.774C256.635 134.267 258.026 131.311 258.026 126.906C258.026 122.038 256.925 118.734 254.723 116.996C252.52 115.141 248.927 114.214 243.943 114.214L235.423 114.388H209.336V91.958H231.076Z" fill="#ffffff"/>
+      <path d="M29.7458 45.4004H125.369C138.707 45.4004 145.983 46.613 152.046 49.5579C161.4 54.4083 165.211 62.2037 165.211 76.9282C165.211 91.6527 160.014 99.7944 149.101 101.873C160.014 104.731 165.038 113.306 165.038 130.11C165.038 146.913 161.227 152.11 152.046 156.96C146.676 159.732 138.707 160.944 125.369 160.944H29.7458V45.4004ZM114.455 91.4794C121.211 91.4794 123.636 91.133 125.888 90.0936C128.66 88.5345 130.392 85.4164 130.392 81.4321C130.392 77.4478 128.14 73.2903 124.329 71.9045C122.077 71.2116 120.345 71.0384 113.589 71.0384H64.0453V91.4794H114.455ZM114.455 135.133C121.211 135.133 123.636 134.787 125.888 133.747C128.66 132.188 130.392 129.07 130.392 125.086C130.392 121.102 128.14 116.944 124.329 115.558C122.077 114.865 120.345 114.692 113.589 114.692H64.0453V135.133H114.455Z" fill="#ffffff"/>
+    </g>
+  </g>
+  <text x="58" y="26.5" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700" letter-spacing="-0.02em">b3-sec-analyst</text>
+  <text x="58" y="41.5" fill="#5f5f67" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11" font-weight="500">Autonomous SEC XBRL Forensics · B3IQ Architecture</text>
 
-  <rect x="702" y="18" width="234" height="22" rx="11" fill="#13204a" stroke="#2450ff" stroke-width="1"/>
-  <text x="819" y="33" text-anchor="middle" fill="#9db6ff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" font-weight="600" letter-spacing="0.04em">0 EXTERNAL KEYS · EGRESS: DENY</text>
+  <rect x="698" y="17" width="242" height="22" rx="5" fill="#edfff4" stroke="#6ceca3" stroke-width="1"/>
+  <circle cx="711" cy="28" r="3.5" fill="#00c85a"/>
+  <text x="721" y="31.5" fill="#006f31" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.2" font-weight="600">0 external keys · egress: deny</text>
 
-  <line x1="24" y1="52" x2="936" y2="52" stroke="#1b2544" stroke-width="1"/>
+  <line x1="20" y1="54" x2="940" y2="54" stroke="#e4e4e7" stroke-width="1"/>
 
-  <!-- Column 1: Client / UI & SQLite Volume -->
-  <rect x="24" y="70" width="174" height="122" rx="10" fill="#111830" stroke="#233158" stroke-width="1.2"/>
-  <text x="38" y="90" fill="#7d89ad" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="0.08em">CLIENT / UI</text>
-  <text x="38" y="111" fill="#f1f4fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13.5" font-weight="700">Forensics Desk</text>
-  <text x="38" y="132" fill="#a8b3d1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">HTTPS :8000 (Public)</text>
-  <text x="38" y="149" fill="#a8b3d1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">SSE + Poll Fallback</text>
-  <text x="38" y="166" fill="#a8b3d1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">Auto-load Latest Run</text>
-  <text x="38" y="182" fill="#7d89ad" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Export .md · .json</text>
+  <!-- Column 1: Client UI & SQLite Volume -->
+  <rect x="20" y="66" width="176" height="122" rx="12" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="26" y="72" width="164" height="24" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="35" y="87.5" fill="#0c3eff" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="700">Client UI</text>
+  <text x="34" y="114" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="700">Forensics Desk</text>
+  <text x="34" y="133" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">HTTPS :8000 (Public)</text>
+  <text x="34" y="149" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">SSE + Poll Fallback</text>
+  <text x="34" y="165" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">Auto-load Latest Run</text>
+  <text x="34" y="180" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Export .md · .json</text>
 
-  <rect x="24" y="208" width="174" height="86" rx="10" fill="#111830" stroke="#233158" stroke-width="1.2"/>
-  <text x="38" y="227" fill="#3ecf8e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="0.08em">VOLUME · 2 GiB</text>
-  <text x="38" y="246" fill="#f1f4fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="13" font-weight="700">filings (SQLite)</text>
-  <text x="38" y="264" fill="#a8b3d1" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">/data/sec_analyst.db</text>
-  <text x="38" y="281" fill="#7d89ad" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">WAL · Tear Sheets</text>
+  <rect x="20" y="198" width="176" height="84" rx="12" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="26" y="204" width="164" height="22" rx="6" fill="#edfff4" stroke="#6ceca3" stroke-width="1"/>
+  <text x="35" y="218.5" fill="#006f31" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8" font-weight="600">Volume · 2 GiB</text>
+  <text x="34" y="243" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12.5" font-weight="700">filings (SQLite)</text>
+  <text x="34" y="259" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">/data/sec_analyst.db</text>
+  <text x="34" y="274" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">WAL · Tear Sheets</text>
 
-  <!-- Column 2: Head Service MicroVM + Local Gateway -->
-  <rect x="230" y="70" width="232" height="144" rx="10" fill="#111936" stroke="#2f4378" stroke-width="1.3"/>
-  <text x="244" y="90" fill="#7d89ad" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="0.08em">SERVICE MICROVM</text>
-  <rect x="364" y="78" width="86" height="18" rx="9" fill="#2450ff"/>
-  <text x="407" y="90.5" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700">egress: deny</text>
-  <text x="244" y="113" fill="#ffffff" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="14" font-weight="700">analyst (FastAPI)</text>
-  <text x="244" y="135" fill="#b4bfdc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">2 vCPU · 2048 MiB · /healthz</text>
-  <text x="244" y="153" fill="#b4bfdc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">17 XBRL Tags + Risk Probes</text>
-  <text x="244" y="171" fill="#b4bfdc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">Head Orchestrator + Evals</text>
-  <text x="244" y="196" fill="#7d89ad" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Spend Cap: $25 · Auto-Restart</text>
+  <!-- Column 2: Service MicroVM & In-Sandbox Gateway -->
+  <rect x="226" y="66" width="232" height="138" rx="12" fill="#ffffff" stroke="#306aff" stroke-width="1.3"/>
+  <rect x="232" y="72" width="220" height="24" rx="6" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="241" y="87.5" fill="#0c3eff" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="700">Service MicroVM</text>
+  <rect x="374" y="75" width="73" height="18" rx="4" fill="#306aff"/>
+  <text x="410.5" y="87" text-anchor="middle" fill="#ffffff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="600">egress: deny</text>
 
-  <rect x="230" y="234" width="232" height="60" rx="10" fill="url(#gw-grad)" stroke="#2450ff" stroke-width="1.4"/>
-  <text x="244" y="253" fill="#8faaff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="700" letter-spacing="0.08em">IN-SANDBOX GATEWAY</text>
-  <text x="244" y="272" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="700">http://127.0.0.1:7700</text>
-  <text x="244" y="286" fill="#95a4cc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Scoped Sandbox Grant · No API Keys</text>
+  <text x="240" y="115" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13.5" font-weight="700">analyst (FastAPI)</text>
+  <text x="240" y="135" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">2 vCPU · 2048 MiB · /healthz</text>
+  <text x="240" y="152" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">17 XBRL Tags + Risk Probes</text>
+  <text x="240" y="169" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">Head Orchestrator + Evals</text>
+  <text x="240" y="191" fill="#71717a" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Spend Cap: $25 · Auto-Restart</text>
 
-  <!-- Connectors: Col 1 <-> Col 2 -->
-  <line x1="198" y1="131" x2="227" y2="131" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)" marker-start="url(#arrow-blue)"/>
-  <path d="M230 190 L214 190 L214 251 L201 251" stroke="#64749d" stroke-width="1.4" marker-end="url(#arrow-slate)"/>
-  <line x1="346" y1="214" x2="346" y2="231" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <rect x="226" y="214" width="232" height="68" rx="12" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="232" y="220" width="220" height="22" rx="6" fill="#fafafa" stroke="#e4e4e7" stroke-width="1"/>
+  <text x="241" y="234.5" fill="#0c3eff" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="700">In-Sandbox Gateway</text>
+  <text x="240" y="258" fill="#111114" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="700">http://127.0.0.1:7700</text>
+  <text x="240" y="273" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5">Scoped Sandbox Grant · No API Keys</text>
+
+  <!-- Connectors Col 1 <-> Col 2 -->
+  <line x1="199" y1="126" x2="223" y2="126" stroke="#306aff" stroke-width="1.5" marker-end="url(#arrow-cobalt)" marker-start="url(#arrow-cobalt)"/>
+  <path d="M226 184 L211 184 L211 240 L199 240" stroke="#71717a" stroke-width="1.4" marker-end="url(#arrow-zinc)"/>
+  <line x1="342" y1="204" x2="342" y2="211" stroke="#306aff" stroke-width="1.5" marker-end="url(#arrow-cobalt)"/>
 
   <!-- Gateway Fanout Bus: Col 2 -> Col 3 -->
-  <path d="M462 264 L488 264 L488 94" stroke="#4f75ff" stroke-width="1.6"/>
-  <line x1="488" y1="94" x2="511" y2="94" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
-  <line x1="488" y1="152" x2="511" y2="152" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
-  <line x1="488" y1="210" x2="511" y2="210" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
-  <line x1="488" y1="268" x2="511" y2="268" stroke="#4f75ff" stroke-width="1.6" marker-end="url(#arrow-blue)"/>
+  <path d="M458 248 L484 248 L484 90" stroke="#306aff" stroke-width="1.5"/>
+  <line x1="484" y1="90" x2="508" y2="90" stroke="#306aff" stroke-width="1.5" marker-end="url(#arrow-cobalt)"/>
+  <line x1="484" y1="146" x2="508" y2="146" stroke="#306aff" stroke-width="1.5" marker-end="url(#arrow-cobalt)"/>
+  <line x1="484" y1="202" x2="508" y2="202" stroke="#306aff" stroke-width="1.5" marker-end="url(#arrow-cobalt)"/>
+  <line x1="484" y1="258" x2="508" y2="258" stroke="#306aff" stroke-width="1.5" marker-end="url(#arrow-cobalt)"/>
 
-  <!-- Column 3: 4 B3IQ Platform Primitive Cards (pill on top-right, full-width mono bottom line) -->
-  <!-- Card 1: Action Packs -->
-  <rect x="514" y="70" width="422" height="49" rx="9" fill="#111830" stroke="#233158" stroke-width="1.2"/>
-  <text x="528" y="90" fill="#f1f4fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="700">Keyless Action Packs</text>
-  <rect x="850" y="76" width="74" height="18" rx="9" fill="#14234e" stroke="#2c4488" stroke-width="1"/>
-  <text x="887" y="88.5" text-anchor="middle" fill="#8faaff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="700">2 PACKS</text>
-  <text x="528" y="109" fill="#95a4cc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">POST /v1/actions/call · sec-edgar@1 · frankfurter@1</text>
+  <!-- Column 3: 4 B3IQ Primitive Cards -->
+  <rect x="512" y="66" width="428" height="48" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="518" y="74" width="3" height="32" rx="1.5" fill="#306aff"/>
+  <text x="530" y="86" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700">Keyless Action Packs</text>
+  <rect x="854" y="73" width="74" height="19" rx="4" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="891" y="85.5" text-anchor="middle" fill="#0c3eff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600">2 packs</text>
+  <text x="530" y="104" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">POST /v1/actions/call · sec-edgar@1 · frankfurter@1</text>
 
-  <!-- Card 2: Inference -->
-  <rect x="514" y="128" width="422" height="49" rx="9" fill="#111830" stroke="#233158" stroke-width="1.2"/>
-  <text x="528" y="148" fill="#f1f4fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="700">B3IQ Inference</text>
-  <rect x="826" y="134" width="98" height="18" rx="9" fill="#2450ff"/>
-  <text x="875" y="146.5" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="700">b3os/default</text>
-  <text x="528" y="167" fill="#95a4cc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">/v1/infer/chat/completions · Grounded Memo + Flags</text>
+  <rect x="512" y="122" width="428" height="48" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="518" y="130" width="3" height="32" rx="1.5" fill="#306aff"/>
+  <text x="530" y="142" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700">B3IQ Inference</text>
+  <rect x="832" y="129" width="96" height="19" rx="4" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="880" y="141.5" text-anchor="middle" fill="#0c3eff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600">b3os/default</text>
+  <text x="530" y="160" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">/v1/infer/chat/completions · Grounded Memo + Flags</text>
 
-  <!-- Card 3: Hands Code-Interpreter Sandbox -->
-  <rect x="514" y="186" width="422" height="49" rx="9" fill="#111830" stroke="#2b4587" stroke-width="1.2"/>
-  <text x="528" y="206" fill="#f1f4fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="700">Hands Sandbox · quant</text>
-  <rect x="816" y="192" width="108" height="18" rx="9" fill="#112c2a" stroke="#246e55" stroke-width="1"/>
-  <text x="870" y="204.5" text-anchor="middle" fill="#4ad99a" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="700">1 vCPU · 1024M</text>
-  <text x="528" y="225" fill="#95a4cc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">code-interpreter · egress: deny · Verified Math + SVG</text>
+  <rect x="512" y="178" width="428" height="48" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="518" y="186" width="3" height="32" rx="1.5" fill="#00c85a"/>
+  <text x="530" y="198" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700">Hands Sandbox · quant</text>
+  <rect x="822" y="185" width="106" height="19" rx="4" fill="#edfff4" stroke="#6ceca3" stroke-width="1"/>
+  <text x="875" y="197.5" text-anchor="middle" fill="#006f31" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600">1 vCPU · 1024M</text>
+  <text x="530" y="216" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">code-interpreter · egress: deny · Verified Math + SVG</text>
 
-  <!-- Card 4: Browsers & Render -->
-  <rect x="514" y="244" width="422" height="49" rx="9" fill="#111830" stroke="#233158" stroke-width="1.2"/>
-  <text x="528" y="264" fill="#f1f4fc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="12.5" font-weight="700">Browsers &amp; Render</text>
-  <rect x="838" y="250" width="86" height="18" rx="9" fill="#14234e" stroke="#2c4488" stroke-width="1"/>
-  <text x="881" y="262.5" text-anchor="middle" fill="#8faaff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9" font-weight="700">IR · 2x PNG</text>
-  <text x="528" y="283" fill="#95a4cc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">/v1/vision/search·scrape · /v1/render/screenshots</text>
+  <rect x="512" y="234" width="428" height="48" rx="10" fill="#ffffff" stroke="#e4e4e7" stroke-width="1"/>
+  <rect x="518" y="242" width="3" height="32" rx="1.5" fill="#306aff"/>
+  <text x="530" y="254" fill="#111114" font-family="Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700">Browsers &amp; Render</text>
+  <rect x="842" y="241" width="86" height="19" rx="4" fill="#e8f3ff" stroke="#b3d6ff" stroke-width="1"/>
+  <text x="885" y="253.5" text-anchor="middle" fill="#0c3eff" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600">IR · 2x PNG</text>
+  <text x="530" y="272" fill="#5f5f67" font-family="'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.8">/v1/vision/search·scrape · /v1/render/screenshots</text>
 </svg>

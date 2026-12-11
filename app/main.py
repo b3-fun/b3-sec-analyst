@@ -319,6 +319,14 @@ def create_app(
             headers=NO_CACHE_HEADERS,
         )
 
+    @app.get("/b3iq-ui.css")
+    async def serve_ui_kit() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "b3iq-ui.css",
+            media_type="text/css; charset=utf-8",
+            headers=NO_CACHE_HEADERS,
+        )
+
     @app.get("/styles.css")
     async def serve_css() -> FileResponse:
         return FileResponse(

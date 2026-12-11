@@ -188,7 +188,7 @@
   }
 
   function toggleTheme() {
-    const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     const next = current === "dark" ? "light" : "dark";
     applyTheme(next);
     try {
@@ -888,7 +888,7 @@
   async function triggerRenderCard() {
     if (!state.activeAnalysis) return;
     const analysisId = state.activeAnalysis.id;
-    const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 
     els.renderActions.hidden = true;
     els.renderMetaLine.textContent = "Calling B3IQ Render (/v1/render/screenshots)…";
