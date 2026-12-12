@@ -553,8 +553,78 @@
     }
   }
 
+  // Only pass fixed tool labels and aggregate counts to the activity dock.
+  // Replayed SSE events and polling snapshots can contain the same stage.
+  function startActivity(title, mode) {
+    const run = window.B3Activity?.start({ title, mode });
+    const seen = new Set();
+    let ended = false;
+    let partial = false;
+    return {
+      mode,
+      log(tool, label, tone = "info", detail = "") {
+        const key = tool + "/" + label;
+        if (ended || seen.has(key)) return;
+        seen.add(key);
+        if (tone === "warning") partial = true;
+        run?.log(tool, label, { tone, detail });
+      },
+      end(label, tone) {
+        if (ended) return;
+        ended = true;
+        run?.end(label, { tone: tone || (partial ? "warning" : "success") });
+      },
+    };
+  }
+
+  function analysisProgress(activity, ev) {
+    const { event_type: type, stage, data = {} } = ev;
+    if (data?.queued) return activity.log("Queue", "Waiting for an analysis slot");
+    if (activity.mode !== "live") {
+      if (data?.demo_mode) activity.log("Library", "Loaded example figures", "success");
+      if (type === "completed") activity.log("Python", "Calculated sample metrics locally", "success");
+      return;
+    }
+    const log = activity.log;
+    if (type === "stage") {
+      switch (stage) {
+        case "resolve": return log("SEC EDGAR", "Finding the company");
+        case "xbrl_fx": return log("SEC EDGAR", "Reading XBRL facts");
+        case "filings_ir": return log("SEC EDGAR", "Comparing disclosure periods");
+        case "python_sandbox":
+          return data.execution_mode === "local_deterministic"
+            ? log("Python", "Calculating locally") : log("Sandbox", "Preparing isolated Python");
+        case "synthesis":
+          return data.model === "metrics-only"
+            ? log("Summary", "Using comparable figures only", "warning")
+            : log("Inference", "Writing the analyst memo");
+      }
+    }
+    if (type !== "progress" || !data) return;
+    if (stage === "resolve" && data.cik) log("SEC EDGAR", "Company identified", "success");
+    if (stage === "xbrl_fx" && Array.isArray(data.concepts_loaded)) {
+      log("XBRL", "Financial facts loaded", "success", data.concepts_loaded.length + " measures");
+      if (data.fx?.source === "io.b3os/frankfurter/latest-rates") log("FX", "Exchange rate loaded", "success");
+    }
+    if (stage === "filings_ir") {
+      if (data.vision_warning) log("Browsers", "Using filings without investor releases", "warning");
+      if (data.ir_count > 0) log("Browsers", "Found investor releases", "success");
+      if (data.unavailable_topics > 0) log("SEC EDGAR", "Some searches were incomplete", "warning");
+      if (Number.isInteger(data.filings_count)) log("SEC EDGAR", "Filings indexed", "success", data.filings_count + " filings");
+    }
+    if (stage === "python_sandbox") {
+      if (data.kpis) log("Python", data.verified_in_sandbox ? "Metrics calculated in sandbox" : "Metrics calculated locally", "success");
+      else if (data.execution_mode === "local_fallback") log("Python", "Sandbox busy · calculating locally", "warning");
+      else if (data.sandbox_deleted === true) log("Sandbox", "Released workspace", "success");
+      else if (data.sandbox_deleted === false) log("Sandbox", "Cleanup unconfirmed", "warning");
+      else if (data.sandbox_id) log("Python", "Computing financial ratios");
+    }
+  }
+
   // SSE trace management + polling fallback
   function closeEventSource() {
+    state.analysisActivity?.end("Tracking paused", "warning");
+    state.analysisActivity = null;
     if (state.eventSource) {
       state.eventSource.close();
       state.eventSource = null;
@@ -631,29 +701,33 @@
     els.closeTracePanel.hidden = !visible || !state.activeAnalysis || state.activeAnalysis.status !== "completed";
   }
 
-  function subscribeToStream(analysisId) {
+  function subscribeToStream(analysisId, activity) {
     closeEventSource();
+    state.analysisActivity = activity;
+    const request = state.startRequestSeq;
+    const current = () => request === state.startRequestSeq && state.activeId === analysisId;
+    let failures = 0;
     resetTraceUI({ showPanel: true });
     setRunControlsBusy(true);
     setDeskStatus("brand", "Analyzing…");
     let finalized = false;
 
     const finalizeCompleted = async () => {
-      if (finalized || state.activeId !== analysisId) return;
+      if (finalized || !current()) return;
       finalized = true;
+      activity.end("Tear sheet ready");
       setTraceStatus("done");
       setRunControlsBusy(false);
       closeEventSource();
       syncIdleStatus();
-      await loadHistory();
-      if (state.activeId === analysisId) {
-        await openAnalysis(analysisId);
-      }
+      void loadHistory();
+      if (current()) await openAnalysis(analysisId);
     };
 
     const finalizeFailed = async (errObj, fallbackMsg) => {
-      if (finalized || state.activeId !== analysisId) return;
+      if (finalized || !current()) return;
       finalized = true;
+      activity.end("Analysis failed", "error");
       setTraceStatus("failed");
       setRunControlsBusy(false);
       const err = errObj || {};
@@ -670,9 +744,10 @@
     state.eventSource = es;
 
     const handleEvent = (raw) => {
-      if (state.activeId !== analysisId) return;
+      if (finalized || !current()) return;
       try {
         const ev = JSON.parse(raw.data);
+        analysisProgress(activity, ev);
         appendTraceEvent(ev);
         if (ev.stage === "resolve" && ev.data && (ev.data.ticker || ev.data.name)) {
           els.topbarTitle.textContent = formatTopbarTitle({
@@ -708,18 +783,19 @@
     });
 
     es.onerror = () => {
-      if (es.readyState === EventSource.CLOSED && finalized) {
-        setRunControlsBusy(false);
-      }
+      if (!finalized && current()) activity.log("Updates", "Checking progress by polling");
     };
 
     state.pollTimer = setInterval(async () => {
-      if (finalized || state.activeId !== analysisId) return;
+      if (finalized || !current()) return;
       try {
         const res = await fetch(`./api/analyses/${encodeURIComponent(analysisId)}`, { cache: "no-store" });
-        if (!res.ok) return;
+        if (!res.ok) throw new Error();
         const analysis = await parseJsonSafe(res);
-        if (!analysis || typeof analysis !== "object" || state.activeId !== analysisId) return;
+        if (finalized || !current()) return;
+        if (!analysis || typeof analysis !== "object") throw new Error();
+        failures = 0;
+        for (const ev of analysis.events || []) analysisProgress(activity, ev);
         els.topbarTitle.textContent = formatTopbarTitle(analysis);
         (analysis.events || []).forEach(appendTraceEvent);
         if (analysis.status === "completed") {
@@ -728,7 +804,14 @@
           await finalizeFailed(analysis.error, "Analysis failed.");
         }
       } catch (_) {
-        // ignore transient poll failures
+        if (!finalized && current() && es.readyState !== EventSource.OPEN && ++failures >= 4) {
+          finalized = true;
+          activity.end("Updates unavailable", "warning");
+          closeEventSource();
+          setRunControlsBusy(false);
+          setDeskStatus("warning", "Updates paused");
+          showError("Tracking paused", "Reopen the analysis to check progress.");
+        }
       }
     }, 1200);
   }
@@ -749,6 +832,8 @@
     const currency = els.currencySelect.value || "USD";
     const runPython = els.sandboxCheckbox ? els.sandboxCheckbox.checked : true;
     const reqSeq = ++state.startRequestSeq;
+    const activity = startActivity("SEC analysis", sample ? "sample" : state.demoMode ? "demo" : "live");
+    activity.log("Analysis", activity.mode === "live" ? "Submitting analysis" : "Opening sample");
 
     setRunControlsBusy(true);
     els.emptyDesk.hidden = true;
@@ -774,17 +859,17 @@
         throw new Error("Server returned an unexpected response.");
       }
       if (reqSeq !== state.startRequestSeq) {
+        activity.end("Tracking paused", "warning");
         await loadHistory();
         return;
       }
       state.activeId = data.id;
       state.activeAnalysis = data;
       els.topbarTitle.textContent = formatTopbarTitle(data);
-      await loadHistory();
-      if (reqSeq === state.startRequestSeq && state.activeId === data.id) {
-        subscribeToStream(data.id);
-      }
+      subscribeToStream(data.id, activity);
+      void loadHistory();
     } catch (err) {
+      activity.end("Could not start analysis", "error");
       if (reqSeq !== state.startRequestSeq) return;
       setRunControlsBusy(false);
       syncIdleStatus();
@@ -842,7 +927,8 @@
       if (analysis.status === "queued" || analysis.status === "running") {
         els.emptyDesk.hidden = true;
         els.tearSheet.hidden = true;
-        subscribeToStream(analysisId);
+        const isSample = analysis.id.startsWith("sec_sample_") || analysis.payload?.demo_mode;
+        subscribeToStream(analysisId, startActivity("SEC analysis", state.demoMode ? "demo" : isSample ? "sample" : "live"));
         return;
       }
 
@@ -1379,9 +1465,12 @@
     const theme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 
     els.renderActions.hidden = true;
-    els.renderMetaLine.textContent = "Calling B3IQ Render…";
+    const sample = state.activeAnalysis.payload?.demo_mode;
+    els.renderMetaLine.textContent = sample ? "Preparing local preview…" : "Calling B3IQ Render…";
     els.renderStage.innerHTML = `<div class="b3-label">Rendering 2× tear-sheet card…</div>`;
     els.renderDialog.showModal();
+    const activity = startActivity("Tear sheet card", sample ? "sample" : "live");
+    activity.log(sample ? "Preview" : "Render", "Preparing tear sheet card");
 
     try {
       const res = await fetch(`./api/analyses/${encodeURIComponent(analysisId)}/render`, {
@@ -1397,6 +1486,8 @@
         throw new Error("Server returned an unexpected response.");
       }
       const card = data.render_card || {};
+      const ready = Boolean(card.url || card.html_preview);
+      activity.end(ready ? "Card ready" : "Card unavailable", ready ? "success" : "warning");
       if (card.url) {
         els.renderMetaLine.textContent = `Screenshot ${card.screenshot_id || ""} · ${card.width || 1200}×${card.height || 675} ${String(card.format || "png").toUpperCase()}`;
         els.renderStage.innerHTML = `<img src="${escapeHtml(card.url)}" alt="Rendered SEC forensics tear-sheet card" />`;
@@ -1415,6 +1506,7 @@
         els.renderStage.innerHTML = `<div class="b3-label">Render succeeded without a signed artifact URL.</div>`;
       }
     } catch (err) {
+      activity.end("Card failed", "error");
       els.renderMetaLine.textContent = "B3IQ Render error";
       els.renderStage.innerHTML = `<div class="mono" style="color:var(--danger)">${escapeHtml(err.message || String(err))}</div>`;
     }

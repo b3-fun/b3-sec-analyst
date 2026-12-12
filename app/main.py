@@ -385,6 +385,14 @@ def create_app(
             headers=NO_CACHE_HEADERS,
         )
 
+    @app.get("/b3iq-activity.js")
+    async def b3iq_activity_js() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "b3iq-activity.js",
+            media_type="application/javascript; charset=utf-8",
+            headers=NO_CACHE_HEADERS,
+        )
+
     @app.get("/app.js")
     async def serve_js() -> FileResponse:
         return FileResponse(
