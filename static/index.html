@@ -21,6 +21,7 @@
   </script>
   <link rel="stylesheet" href="./b3iq-ui.css" />
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="/b3iq-controls.css">
 </head>
 <body>
   <div class="app-shell">
@@ -50,14 +51,14 @@
           </svg>
           <span>New analysis</span>
         </button>
-        <input
+        <b3-input
           type="search"
           id="history-filter"
           class="b3-sunken b3-input history-filter"
           data-size="sm"
           placeholder="Filter saved tickers…"
           aria-label="Filter saved tear sheets"
-        />
+        ></b3-input>
       </div>
 
       <div class="sidebar-section-label b3-group-label">Saved tear sheets</div>
@@ -105,7 +106,7 @@
             <div class="search-row">
               <div class="search-field-wrap">
                 <label for="ticker-input" class="visually-hidden">US public company ticker, name, or CIK</label>
-                <input
+                <b3-input
                   id="ticker-input"
                   name="ticker_or_query"
                   type="text"
@@ -115,18 +116,18 @@
                   aria-autocomplete="list"
                   aria-controls="company-suggestions"
                   aria-expanded="false"
-                />
+                ></b3-input>
                 <ul id="company-suggestions" class="suggestions-list" role="listbox" hidden></ul>
               </div>
 
               <div class="currency-wrap">
                 <label for="currency-select" class="visually-hidden">Reporting currency</label>
-                <select id="currency-select" name="currency" class="b3-sunken b3-select">
+                <b3-select id="currency-select" name="currency" class="b3-sunken b3-select">
                   <option value="USD">USD</option>
                   <option value="EUR">EUR</option>
                   <option value="GBP">GBP</option>
                   <option value="JPY">JPY</option>
-                </select>
+                </b3-select>
               </div>
 
               <button type="submit" class="b3-btn b3-btn-brand" id="run-btn">
@@ -156,12 +157,12 @@
                 </summary>
                 <div class="b3-menu-panel scope-panel" role="group" aria-label="Filing forms and verification scope">
                   <div class="scope-group-label b3-group-label">SEC forms</div>
-                  <label class="scope-option"><input type="checkbox" name="forms" value="10-K" checked /><span>10-K Annual</span></label>
-                  <label class="scope-option"><input type="checkbox" name="forms" value="10-Q" checked /><span>10-Q Quarterly</span></label>
-                  <label class="scope-option"><input type="checkbox" name="forms" value="8-K" checked /><span>8-K Current</span></label>
+                  <label class="scope-option"><b3-checkbox name="forms" value="10-K" checked></b3-checkbox><span>10-K Annual</span></label>
+                  <label class="scope-option"><b3-checkbox name="forms" value="10-Q" checked></b3-checkbox><span>10-Q Quarterly</span></label>
+                  <label class="scope-option"><b3-checkbox name="forms" value="8-K" checked></b3-checkbox><span>8-K Current</span></label>
                   <div class="menu-divider" role="separator"></div>
                   <label class="scope-option" title="Run XBRL financial math inside an isolated egress-deny Python sandbox">
-                    <input type="checkbox" id="sandbox-checkbox" checked />
+                    <b3-checkbox id="sandbox-checkbox" checked></b3-checkbox>
                     <span>Python sandbox</span>
                   </label>
                 </div>
@@ -493,16 +494,7 @@
     </div>
   </dialog>
 
-  <!-- Native Dialog: Delete Confirmation -->
-  <dialog id="delete-dialog" class="confirm-dialog" closedby="any" aria-labelledby="delete-dialog-title">
-    <h1 id="delete-dialog-title" class="dialog-title">Delete saved tear sheet?</h1>
-    <p id="delete-dialog-copy" class="confirm-copy">This permanently removes the saved tear sheet and trace events.</p>
-    <form method="dialog" class="confirm-actions">
-      <button type="submit" value="cancel" class="b3-btn b3-btn-quiet" autofocus>Cancel</button>
-      <button type="submit" value="delete" class="b3-btn b3-btn-danger-quiet">Delete</button>
-    </form>
-  </dialog>
-
+  <script src="/b3iq-controls.js"></script>
   <script src="/b3iq-activity.js"></script>
   <script src="./app.js" defer></script>
 </body>

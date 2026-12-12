@@ -1,6 +1,8 @@
 (() => {
   "use strict";
 
+  B3UI.mount();
+
   const CURRENCY_SYMBOLS = { USD: "$", EUR: "€", GBP: "£", JPY: "¥" };
   const STAGE_ORDER = ["resolve", "xbrl_fx", "filings_ir", "python_sandbox", "synthesis", "persist"];
   const PRESERVE_UPPER_WORDS = new Set([
@@ -29,7 +31,6 @@
     eventSource: null,
     pollTimer: null,
     seenEventSeqs: new Set(),
-    pendingDeleteId: null,
     searchTimer: null,
     suggestions: [],
     activeSuggestionIdx: -1,
@@ -121,8 +122,6 @@
     renderActions: $("render-actions"),
     renderOpenLink: $("render-open-link"),
     renderCopyUrl: $("render-copy-url"),
-    deleteDialog: $("delete-dialog"),
-    deleteDialogCopy: $("delete-dialog-copy"),
   };
 
   function escapeHtml(str) {
@@ -684,7 +683,7 @@
     }
     updateStageRail(ev.stage, ev.event_type);
     const li = document.createElement("li");
-    li.className = `trace-event-row ${ev.event_type || ""}`;
+    li.className = B3UI.cn("trace-event-row", ev.event_type);
     li.innerHTML = `
       <span class="trace-ts">${escapeHtml(formatTimeShort(ev.created_at))}</span>
       <span class="trace-stage">${escapeHtml(ev.stage || "event")}</span>
@@ -828,7 +827,9 @@
     const query = sample ? "NVDA" : (els.tickerInput.value || "").trim();
     if (!query) return;
 
-    const forms = Array.from(els.form.querySelectorAll('input[name="forms"]:checked')).map((el) => el.value);
+    const forms = [...els.form.querySelectorAll('[role="checkbox"][name="forms"]')]
+      .filter(control => control.checked)
+      .map(control => control.value);
     const currency = els.currencySelect.value || "USD";
     const runPython = els.sandboxCheckbox ? els.sandboxCheckbox.checked : true;
     const reqSeq = ++state.startRequestSeq;
@@ -1638,9 +1639,7 @@
       e.stopPropagation();
       const id = delBtn.dataset.delete;
       const item = state.analyses.find((a) => a.id === id);
-      state.pendingDeleteId = id;
-      els.deleteDialogCopy.textContent = `Delete the saved tear sheet for ${item ? item.ticker || item.query : id}?`;
-      els.deleteDialog.showModal();
+      void deleteAnalysis(id, item?.ticker || item?.query);
       return;
     }
     const openBtn = e.target.closest("[data-open]");
@@ -1649,12 +1648,16 @@
     }
   });
 
-  els.deleteDialog.addEventListener("close", async () => {
-    const choice = els.deleteDialog.returnValue;
-    els.deleteDialog.returnValue = "";
-    const targetId = state.pendingDeleteId;
-    state.pendingDeleteId = null;
-    if (choice !== "delete" || !targetId) return;
+  async function deleteAnalysis(targetId, company) {
+    if (!await B3UI.confirm({
+      title: "Delete saved tear sheet?",
+      description: company
+        ? `The tear sheet for ${company} and its trace will be permanently removed.`
+        : "This tear sheet and its trace will be permanently removed.",
+      confirmLabel: "Delete tear sheet",
+      cancelLabel: "Cancel",
+      destructive: true,
+    })) return;
 
     try {
       const res = await fetch(`./api/analyses/${encodeURIComponent(targetId)}`, { method: "DELETE" });
@@ -1678,7 +1681,7 @@
     } catch (err) {
       showError("Delete failed", err.message || String(err));
     }
-  });
+  }
 
   els.copyScriptBtn.addEventListener("click", async () => {
     try {
@@ -1707,6 +1710,7 @@
   });
 
   document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.target.closest?.('[role="alertdialog"], [role="listbox"], [role="combobox"]')) return;
     if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const tag = (document.activeElement && document.activeElement.tagName) || "";
       if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {

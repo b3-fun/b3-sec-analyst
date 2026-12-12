@@ -450,9 +450,7 @@ body {
   }
 }
 
-.scope-option input {
-  margin: 0;
-}
+.scope-option:active { background: var(--app-selected); }
 
 .menu-divider {
   height: 1px;
@@ -1198,13 +1196,6 @@ dialog::backdrop {
   border-radius: 12px;
 }
 
-.confirm-dialog[open] {
-  display: block;
-  width: min(420px, 92vw);
-  border-radius: 12px;
-  padding: 20px 22px;
-}
-
 .dialog-header {
   display: flex;
   align-items: center;
@@ -1331,18 +1322,6 @@ dialog::backdrop {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.confirm-copy {
-  margin: 8px 0 18px;
-  color: var(--app-stext);
-  font-size: 13px;
-}
-
-.confirm-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 /* ── Mobile Responsive ────────────────────────────────────────────────────── */
