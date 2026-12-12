@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -759,6 +760,17 @@ def test_eval_suite_all_cases_pass(tmp_path: Path) -> None:
             )
 
 
+def test_opt_in_sample_never_uses_live_pipeline(tmp_path: Path) -> None:
+    with TestClient(create_app(_make_settings(tmp_path))) as tc:
+        assert tc.post("/api/analyses", json={"ticker_or_query": "AMD", "sample": True}).status_code == 422
+        created = tc.post("/api/analyses", json={"ticker_or_query": "NVDA", "sample": True}).json()
+        path = "/api/analyses/" + created["id"]
+        assert _parse_sse_frames(tc.get(path + "/stream").text)[-1]["event"] == "completed"
+        assert tc.get(path).json()["payload"]["demo_mode"] is True
+        assert "Offline sample" in tc.get(path + "/export.md").text
+        assert "Offline sample" in tc.post(path + "/render").json()["render_card"]["html_preview"]
+
+
 def test_explicit_demo_mode_offline_preview(tmp_path: Path) -> None:
     cfg = _make_settings(tmp_path, demo_mode=True)
     app = create_app(cfg)
@@ -766,6 +778,8 @@ def test_explicit_demo_mode_offline_preview(tmp_path: Path) -> None:
     with TestClient(app) as tc:
         health = tc.get("/healthz").json()
         assert health["demo_mode"] is True
+        assert tc.get("/api/companies/search?q=MSFT").json()["companies"] == []
+        assert tc.post("/api/analyses", json={"ticker_or_query": "MSFT"}).status_code == 422
 
         search = tc.get("/api/companies/search?q=AAPL").json()
         assert search["demo_mode"] is True
@@ -1288,6 +1302,7 @@ def test_pipeline_semaphore_bounds_concurrent_analyses(
         forms: list[str],
         currency: str,
         run_python_forensics: bool,
+        sample: bool = False,
     ) -> None:
         nonlocal active, max_active
         active += 1
@@ -1321,7 +1336,7 @@ def test_pipeline_semaphore_bounds_concurrent_analyses(
         pipeline = ForensicsPipeline(cfg, store, client)
         try:
             tasks = []
-            for idx, ticker in enumerate(("NVDA", "AAPL", "MSFT"), start=1):
+            for idx, ticker in enumerate(("NVDA", "AAPL", "NVDA"), start=1):
                 aid = f"sec_sem_{idx}"
                 store.create_analysis(
                     analysis_id=aid,
@@ -1350,3 +1365,95 @@ def test_pipeline_semaphore_bounds_concurrent_analyses(
 
 
 
+
+
+class FilingSnapshotDate(date):
+    @classmethod
+    def today(cls) -> date:
+        return date(2025, 3, 1)
+
+
+class PartialEDGARGateway(MockB3IQGateway):
+    """Recent evidence, unavailable windows and true zeroes in one analysis."""
+
+    def _handle_action(self, body: dict[str, Any]) -> httpx.Response:
+        params = body.get("input") or {}
+        query = params.get("query") or ""
+        recent = params.get("end_date") == FilingSnapshotDate.today().isoformat()
+        if "export controls" in query and not recent:
+            return httpx.Response(403, json={"error": {"code": "forbidden", "message": "query unavailable"}})
+        if "goodwill impairment" in query and recent:
+            return httpx.Response(200, json={"output": {"total": 10, "total_is_lower_bound": True}})
+        if "material weakness" in query and not recent:
+            return httpx.Response(200, json={"output": {"total": 0, "hits": []}})
+        if "share repurchase" in query:
+            return httpx.Response(200, json={"output": {"total": 0, "hits": []}})
+        return super()._handle_action(body)
+
+
+def test_edgar_missing_baseline_never_creates_a_risk_flag_or_zero_in_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.edgar.date", FilingSnapshotDate)
+    gw = PartialEDGARGateway()
+    cfg = _make_settings(tmp_path)
+    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    app = create_app(cfg, b3iq_client=client)
+    with TestClient(app) as tc:
+        result = tc.post("/api/analyses", json={"ticker_or_query": "NVDA", "run_python_forensics": False})
+        path = f"/api/analyses/{result.json()['id']}"
+        stream = tc.get(path + "/stream").text
+        assert "2 of 4 comparable topics" in stream
+        detail = tc.get(path).json()
+        assert detail["status"] == "completed"
+        payload = detail["payload"]
+        new, missing, bounded, zero = payload["risk_shifts"]
+        assert new["prior_12m_hits"] == 0 and new["direction"] == "new"
+        assert missing["recent_12m_hits"] == 6 and missing["prior_12m_hits"] is None
+        assert missing["direction"] == "unknown" and missing["prior_search"]["status"] == "unavailable"
+        assert missing["recent_search"]["index_url"].startswith("https://www.sec.gov/")
+        assert missing["prior_search"]["end_date"] < missing["recent_search"]["start_date"]
+        assert bounded["recent_12m_hits"] is None and bounded["direction"] == "unknown"
+        assert bounded["recent_search"]["minimum"] == 10
+        assert zero["recent_12m_hits"] == zero["prior_12m_hits"] == 0
+        assert zero["direction"] == "unchanged"
+        assert "Partial EDGAR coverage" in payload["memo"]["executive_summary"]
+        assert payload["memo"]["model"] == "metrics-only"
+        assert all(call["path"] != "/v1/infer/chat/completions" for call in gw.calls)
+        assert all(flag.get("source") != "llm_filing_review" for flag in payload["red_flags"])
+        assert "Partial EDGAR coverage" in build_tear_sheet_card_html(detail)
+        markdown = tc.get(path + "/export.md").text
+        assert "Supply Chain, Tariffs & Export Controls | 6 | Unknown | Incomplete" in markdown
+        assert "Capital Allocation & Dilution | 0 | 0 | Same" in markdown
+        assert "≥10" in markdown and " | None | " not in markdown
+        assert "Export control disclosures escalated" not in markdown
+
+
+@pytest.mark.parametrize("output", [
+    None,
+    {"hits": []},
+    {"total": True},
+    {"total": -1},
+    {"total": "invalid"},
+    {"total": 0, "hits": [{"form": "10-K"}]},
+    {"total": 0, "error": "provider failed"},
+])
+def test_edgar_invalid_or_absent_counts_are_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: Any
+) -> None:
+    from app import edgar
+
+    monkeypatch.setattr(edgar, "RISK_PROBES", [("Controls", "controls")])
+
+    async def run() -> None:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"output": output}))
+        client = B3IQClient(_make_settings(tmp_path), transport=transport)
+        try:
+            _, shifts = await edgar.fetch_filings_and_risk_shifts(client, 1045810, ["10-K"], [])
+            assert shifts[0]["recent_12m_hits"] is None
+            assert shifts[0]["prior_12m_hits"] is None
+            assert shifts[0]["direction"] == "unknown"
+        finally:
+            await client.close()
+
+    asyncio.run(run())

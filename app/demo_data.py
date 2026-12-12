@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-# Explicit offline DEMO_MODE=1 dataset ONLY used when DEMO_MODE=1 is explicitly enabled.
+# These fixtures require an explicit sample request or DEMO_MODE=1.
 # Production runs with DEMO_MODE=0 NEVER silently substitute demo data.
 
 DEMO_COMPANIES: dict[str, dict[str, Any]] = {
@@ -418,23 +418,14 @@ def demo_search_companies(query: str) -> dict[str, Any]:
                     "tickers": entry["ticker"],
                 }
             )
-    if not hits:
-        for entry in DEMO_COMPANIES.values():
-            hits.append(
-                {
-                    "cik": entry["cik"],
-                    "name": f"{entry['name']} ({entry['ticker']})",
-                    "tickers": entry["ticker"],
-                }
-            )
     return {"total": len(hits), "companies": hits}
 
 
-def demo_lookup_company(query: str) -> dict[str, Any]:
+def demo_lookup_company(query: str) -> dict[str, Any] | None:
     q = query.strip().upper()
     if q in DEMO_COMPANIES:
         return DEMO_COMPANIES[q]
     for entry in DEMO_COMPANIES.values():
         if q in entry["name"].upper() or q == str(entry["cik"]):
             return entry
-    return DEMO_COMPANIES["NVDA"]
+    return None

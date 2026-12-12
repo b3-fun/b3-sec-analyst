@@ -122,7 +122,7 @@ def build_tear_sheet_card_html(analysis: dict[str, Any], *, theme: str = "dark")
         FORENSIC VERDICT: {escape(verdict.replace('_', ' '))}
       </div>
       <div style="font:500 11px/1.4 ui-monospace,Menlo,monospace;color:{text_muted};margin-top:7px;">
-        b3-sec-analyst · SEC EDGAR XBRL Forensics
+        SEC Analyst · {"Offline sample" if payload.get("demo_mode") else "SEC EDGAR XBRL"}
       </div>
     </div>
   </div>
@@ -147,7 +147,7 @@ def build_tear_sheet_card_html(analysis: dict[str, Any], *, theme: str = "dark")
 
   <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid {border};padding-top:10px;margin-top:14px;font:500 11px/1 ui-monospace,Menlo,monospace;color:{text_muted};">
     <span>{escape(verified_badge)}</span>
-    <span>ZERO EXTERNAL API KEYS · B3IQ EDGAR + FRANKFURTER + CODE-INTERPRETER + RENDER</span>
+    <span>{"Illustrative figures and disclosures" if payload.get("demo_mode") else "B3IQ · SEC Analyst"}</span>
   </div>
 </body>
 </html>

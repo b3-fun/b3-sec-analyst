@@ -278,6 +278,9 @@
 
   function verdictMeta(raw) {
     const code = String(raw || "WATCH").toUpperCase();
+    if (code === "INCOMPLETE") {
+      return { tone: "quiet", label: "Incomplete", icon: ICON_MINUS_12 };
+    }
     if (code === "CLEAN") {
       return { tone: "success", label: "Clean", icon: ICON_CHECK_12 };
     }
@@ -413,6 +416,13 @@
         return;
       }
       state.demoMode = Boolean(data.demo_mode);
+      if (state.demoMode) {
+        document.querySelectorAll(".chip[data-ticker]").forEach(chip => {
+          chip.hidden = !["NVDA", "AAPL"].includes(chip.dataset.ticker);
+        });
+        els.tickerInput.placeholder = "Sample company · NVDA or AAPL";
+        els.sandboxCheckbox.closest("label").hidden = true;
+      }
       if (!state.eventSource) {
         if (data.ok || data.demo_mode) {
           syncIdleStatus();
@@ -472,7 +482,7 @@
           <div class="history-item${active}" role="listitem" data-id="${escapeHtml(item.id)}">
             <button type="button" class="history-item-main" data-open="${escapeHtml(item.id)}">
               <div class="history-top">
-                <span class="history-ticker">${ticker}</span>
+                <span class="history-ticker">${ticker}${item.id.startsWith("sec_sample_") ? " · Sample" : ""}</span>
                 <span class="b3-pill history-verdict" data-tone="${vm.tone}">${vm.icon}<span>${escapeHtml(vm.label)}</span></span>
               </div>
               <div class="history-name">${name}</div>
@@ -491,6 +501,8 @@
 
   // Company search autocomplete
   function hideSuggestions() {
+    clearTimeout(state.searchTimer);
+    state.searchRequest = null;
     els.suggestionsList.hidden = true;
     els.tickerInput.setAttribute("aria-expanded", "false");
     state.suggestions = [];
@@ -498,12 +510,14 @@
   }
 
   async function fetchCompanySuggestions(q) {
+    const request = state.searchRequest = {};
     if (q.length < 2) {
       hideSuggestions();
       return;
     }
     try {
       const res = await fetch(`./api/companies/search?q=${encodeURIComponent(q)}`, { cache: "no-store" });
+      if (state.searchRequest !== request) return;
       if (!res.ok) {
         hideSuggestions();
         return;
@@ -513,6 +527,7 @@
         hideSuggestions();
         return;
       }
+      if (state.searchRequest !== request) return;
       const companies = (data.companies || []).slice(0, 7);
       if (!companies.length) {
         hideSuggestions();
@@ -726,7 +741,8 @@
     hideSuggestions();
     closeMenus();
 
-    const query = (els.tickerInput.value || "").trim();
+    const sample = e?.currentTarget?.id === "sample-company";
+    const query = sample ? "NVDA" : (els.tickerInput.value || "").trim();
     if (!query) return;
 
     const forms = Array.from(els.form.querySelectorAll('input[name="forms"]:checked')).map((el) => el.value);
@@ -743,6 +759,7 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          sample,
           ticker_or_query: query,
           forms: forms.length ? forms : ["10-K", "10-Q", "8-K"],
           currency,
@@ -793,8 +810,15 @@
     closeEventSource();
     setRunControlsBusy(false);
     closeMenus();
+    hideSuggestions();
     state.activeId = analysisId;
     state.flagsExpanded = false;
+    // Never show the previous company's numbers under a newly selected name.
+    els.tearSheet.hidden = true;
+    els.tracePanel.hidden = true;
+    els.emptyDesk.hidden = true;
+    state.activeAnalysis = null;
+    setDeskStatus("brand", "Loading…");
     const cachedSummary = state.analyses.find((a) => a.id === analysisId);
     if (cachedSummary) {
       els.topbarTitle.textContent = formatTopbarTitle(cachedSummary);
@@ -850,16 +874,135 @@
       syncTraceToggleUI();
     } catch (err) {
       if (state.activeId !== analysisId) return;
+      setDeskStatus("error", "Couldn’t load analysis");
       showError("Failed to load tear sheet", err.message || String(err));
     }
   }
 
+  // Revenue and margin share fiscal-year columns, each with its own scale.
+  // Straight segments stop at missing periods rather than implying continuity.
+  function renderAnnualTrend(periods, currency) {
+    const rows = periods.slice(-6);
+    if (!rows.length) {
+      els.chartStage.textContent = "No annual data in the selected filings.";
+      return;
+    }
+    const metric = $("margin-select").querySelector('[aria-pressed="true"]').dataset.margin;
+    const margins = rows.map(r => r[metric]).filter(Number.isFinite);
+    const floor = Math.min(0, ...margins);
+    const span = Math.max(0, ...margins) - floor || 1;
+    const revenues = rows.map(r => r.revenue_display).filter(Number.isFinite);
+    const low = Math.min(0, ...revenues);
+    const high = Math.max(0, ...revenues);
+    const scale = high - low || 1;
+    const x = i => 100 * (i + 0.5) / rows.length;
+    const y = v => 64 - 50 * (v - floor) / span;
+    let lines = "";
+    const columns = rows.map((row, i) => {
+      const margin = row[metric];
+      const rev = row.revenue_display;
+      const previous = rows[i - 1]?.[metric];
+      const present = Number.isFinite(margin);
+      if (present && Number.isFinite(previous)) {
+        lines += `<line x1="${x(i-1)}%" x2="${x(i)}%" y1="${y(previous)}" y2="${y(margin)}" />`;
+      }
+      const height = Number.isFinite(rev) ? 100 * Math.abs(rev) / scale : 0;
+      const bottom = 100 * (Math.min(0, rev || 0) - low) / scale;
+      return `<div class="annual-column">
+        <span class="margin-amount" ${present ? "" : "data-missing"} style="top:${present ? y(margin) : 40}px">${present ? escapeHtml(formatPct(margin)) : "—"}</span>
+        <div class="annual-bar"><i style="height:${height}%;bottom:${bottom}%"></i></div>
+        <strong>${escapeHtml(formatMoney(rev, currency))}</strong>
+        <span>${escapeHtml(formatShortFy(row.label))}</span>
+      </div>`;
+    });
+    els.chartStage.innerHTML = `<div class="annual-series" style="--years:${rows.length};--zero:${100 * high / scale}%">
+      <svg aria-hidden="true" width="100%" height="80" stroke="currentColor" stroke-width="2">${lines}</svg>
+      ${columns.join("")}
+    </div>`;
+  }
+
+  $("margin-select").addEventListener("click", e => {
+    const selected = e.target.closest("[data-margin]");
+    if (!selected) return;
+    for (const button of $("margin-select").children) button.setAttribute("aria-pressed", String(button === selected));
+    const analysis = state.activeAnalysis;
+    const p = analysis?.payload;
+    if (p) renderAnnualTrend(p.periods || [], p.kpis?.currency || analysis.currency || "USD");
+  });
+
+  function searchCount(count, search) {
+    if (search?.status === "lower_bound") return `≥${escapeHtml(search.minimum)}`;
+    if (Number.isInteger(count) && count >= 0) return String(count);
+    return "Unknown";
+  }
+
+  function sampleLink(search) {
+    if (!search?.index_url) return "";
+    try {
+      const url = new URL(search.index_url);
+      if (url.protocol !== "https:" || !/(^|\.)sec\.gov$/i.test(url.hostname)) return "";
+      return `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(search.filing_ref || "EDGAR filing")} ↗</a>`;
+    } catch {
+      return "";
+    }
+  }
+
+  function renderSearchWindow(label, search) {
+    if (!search) return "";
+    const note = search.status === "lower_bound" ? "Minimum only" :
+      search.status !== "exact" ? "Exact count unavailable" :
+      search.count === 0 ? "No matches" : sampleLink(search);
+    return `<div class="search-window">
+      <span>${label} · ${escapeHtml(search.start_date)} – ${escapeHtml(search.end_date)}</span>
+      ${note ? `<span>${note}</span>` : ""}
+    </div>`;
+  }
+
+  function renderRiskShifts(shifts) {
+    const comparable = row =>
+      Number.isInteger(row.recent_12m_hits) && Number.isInteger(row.prior_12m_hits) &&
+      ["new", "escalated", "reduced", "unchanged"].includes(row.direction);
+    const count = shifts.filter(comparable).length;
+    $("risk-coverage").textContent = shifts.length ? `${count} of ${shifts.length} comparable` : "";
+    const labels = {
+      new: ["brand", "Recent only", ICON_TREND_UP_12],
+      escalated: ["brand", "More", ICON_TREND_UP_12],
+      reduced: ["quiet", "Fewer", ICON_TREND_DOWN_12],
+      unchanged: ["quiet", "Same", ICON_MINUS_12],
+      unknown: ["quiet", "Incomplete", ICON_MINUS_12],
+    };
+    els.shiftsList.innerHTML = shifts.map(row => {
+      const direction = comparable(row) ? row.direction : "unknown";
+      const [tone, label, icon] = labels[direction];
+      const details = renderSearchWindow("Recent", row.recent_search) + renderSearchWindow("Prior", row.prior_search);
+      return `<li class="shift-row" data-direction="${direction}">
+        <div class="shift-head">
+          <span class="shift-topic">${escapeHtml(row.topic)}</span>
+          <span class="b3-pill" data-tone="${tone}">${icon}${label}</span>
+        </div>
+        <div class="shift-counts">
+          <span>Recent <strong>${searchCount(row.recent_12m_hits, row.recent_search)}</strong></span>
+          <span>Prior <strong>${searchCount(row.prior_12m_hits, row.prior_search)}</strong></span>
+        </div>
+        <details class="shift-search">
+          <summary>Search evidence</summary>
+          <p>${escapeHtml(row.query || "Search terms unavailable")}</p>
+          ${details || sampleLink(row)}
+        </details>
+      </li>`;
+    }).join("") || '<li class="shift-row">No full-text searches recorded.</li>';
+  }
+
   function renderTearSheet(analysis) {
     const p = analysis.payload || {};
+    $("sheet-sample").hidden = !p.demo_mode;
+    try { localStorage.setItem("sec-last-open", analysis.id); } catch { /* ephemeral session */ }
     const company = p.company || {};
     const kpis = p.kpis || {};
     const periods = p.periods || [];
-    const flags = p.red_flags || [];
+    const isNotice = flag => String(flag.severity || "info").toLowerCase() === "info";
+    const notices = (p.red_flags || []).filter(isNotice);
+    const flags = (p.red_flags || []).filter(flag => !isNotice(flag));
     const shifts = p.risk_shifts || [];
     const filings = p.filings || [];
     const irExcerpts = p.ir_excerpts || [];
@@ -875,7 +1018,7 @@
     const displayName = formatCompanyName(company.name || analysis.company_name || "Unknown Issuer");
     const latestAnnual = periods.length ? periods[periods.length - 1] : null;
     const firstAnnual = periods.length ? periods[0] : null;
-    const latest10k = filings.find((f) => /^10-K/i.test(String(f.form || ""))) || filings[0] || null;
+    const latest10k = filings.find((f) => /^10-K/i.test(String(f.form || ""))) || null;
 
     const audit = p.audit_log || {};
     const isLocalFallback =
@@ -886,6 +1029,8 @@
     els.tearSheet.hidden = false;
 
     els.topbarTitle.textContent = formatTopbarTitle(analysis);
+    els.tickerInput.value = ticker;
+    els.currencySelect.value = cur;
     els.sheetTicker.textContent = ticker;
     els.sheetCompanyName.textContent = displayName;
     els.sheetVerdict.dataset.tone = vm.tone;
@@ -893,14 +1038,15 @@
 
     // Concise 1-line metadata: CIK 789019 · FY2026 10-K · Verified in 13.3s
     const fyTag = kpis.latest_fy_label && kpis.latest_fy_label !== "N/A" ? kpis.latest_fy_label : "";
-    const formTag = latest10k && latest10k.form ? latest10k.form : "10-K";
+    const formTag = latest10k?.form || "";
     const filingSummary = [fyTag, formTag].filter(Boolean).join(" ");
     const durationPart =
-      p.timing && p.timing.total_ms ? `Verified in ${(p.timing.total_ms / 1000).toFixed(1)}s` : "Verified";
+      p.timing?.total_ms ? `Analyzed in ${(p.timing.total_ms / 1000).toFixed(1)}s` : "";
     const metaParts = [
       `CIK ${company.cik || analysis.cik || "—"}`,
       filingSummary || null,
       isLocalFallback ? "Local fallback (sandbox busy)" : null,
+      shifts.some(row => row.direction === "unknown") ? "Partial EDGAR coverage" : null,
       durationPart,
     ].filter(Boolean);
     els.sheetMeta.textContent = metaParts.join(" · ");
@@ -962,7 +1108,7 @@
       .join("");
 
     // Clean Chart Panel + Concise Footer (`FY2023–FY2026 · SEC EDGAR (USD)`)
-    els.chartStage.innerHTML = p.svg_chart || "";
+    renderAnnualTrend(periods, cur);
     els.fxBadge.textContent =
       cur !== "USD" && fx.rate ? `1 USD = ${Number(fx.rate).toFixed(4)} ${cur}` : "";
 
@@ -972,7 +1118,19 @@
         : latestAnnual
           ? latestAnnual.label
           : "Annual";
-    els.chartMetaFooter.textContent = `${periodSpan} · SEC EDGAR (${cur})`;
+    els.chartMetaFooter.textContent = `${periodSpan} · ${cur}`;
+    const sources = document.createElement("div");
+    sources.className = "chart-sources";
+    for (const filing of filings.filter(f => /^https:\/\//i.test(f.index_url)).slice(0, 3)) {
+      const link = document.createElement("a");
+      link.href = filing.index_url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = `${filing.form || "EDGAR"} ↗`;
+      link.title = filing.filing_date || "Open filing";
+      sources.append(link);
+    }
+    els.chartMetaFooter.append(sources);
 
     // Red Flags — crisp top-2 preview with unboxed count & `View all N →`
     const INITIAL_VISIBLE_FLAGS = 2;
@@ -999,6 +1157,16 @@
       `;
     };
 
+    $("flag-notes").replaceChildren();
+    for (const notice of notices) {
+      const note = document.createElement("div");
+      note.className = "check-note";
+      const title = document.createElement("strong");
+      title.textContent = notice.title;
+      note.append(title, notice.evidence || "");
+      $("flag-notes").append(note);
+    }
+    if (!flags.length && !notices.length) $("flag-notes").textContent = "No findings reported.";
     const primaryFlags = flags.slice(0, INITIAL_VISIBLE_FLAGS);
     const overflowFlags = flags.slice(INITIAL_VISIBLE_FLAGS);
     state.flagsTotalCount = flags.length;
@@ -1083,39 +1251,14 @@
     }
 
     // Memo
-    els.memoModelTag.textContent = memo.model ? `Model · ${memo.model}` : "";
+    els.memoModelTag.textContent = memo.model === "metrics-only" ? "Metrics only"
+      : memo.model ? `Model · ${memo.model}` : "";
     els.execCallout.textContent = memo.executive_summary || analysis.executive_summary || "";
-    els.memoBody.innerHTML = renderSafeMarkdown(memo.markdown || "");
+    const text = memo.markdown || "";
+    const intro = `### Executive Overview\n${els.execCallout.textContent}\n\n`;
+    els.memoBody.innerHTML = renderSafeMarkdown(text.startsWith(intro) ? text.slice(intro.length) : text);
 
-    // Risk-Factor Shifts
-    els.shiftsList.innerHTML = shifts.length
-      ? shifts
-          .map((s) => {
-            const dir = String(s.direction || "unchanged").toLowerCase();
-            const dirMeta =
-              dir === "escalated" || dir === "new"
-                ? { tone: "warning", label: dir === "new" ? "New" : "Escalated", icon: ICON_TREND_UP_12 }
-                : dir === "reduced"
-                ? { tone: "success", label: "Reduced", icon: ICON_TREND_DOWN_12 }
-                : { tone: "quiet", label: "Unchanged", icon: ICON_MINUS_12 };
-            const linkHtml = s.index_url
-              ? `<a href="${escapeHtml(s.index_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.filing_ref || "EDGAR index")} ↗</a>`
-              : `<span>${escapeHtml(s.filing_ref || "No recent hits")}</span>`;
-            return `
-              <li class="shift-row">
-                <div class="shift-head">
-                  <span class="shift-topic">${escapeHtml(s.topic || "")}</span>
-                  <span class="b3-pill" data-tone="${dirMeta.tone}">${dirMeta.icon}<span>${dirMeta.label}</span></span>
-                </div>
-                <div class="shift-counts">
-                  <span>12m: <strong>${escapeHtml(s.recent_12m_hits)}</strong> vs prior: <strong>${escapeHtml(s.prior_12m_hits)}</strong></span>
-                  ${linkHtml}
-                </div>
-              </li>
-            `;
-          })
-          .join("")
-      : `<li class="shift-row"><span class="b3-label">No risk-factor probes recorded.</span></li>`;
+    renderRiskShifts(shifts);
 
     // Filings & IR Excerpts
     els.filingsCount.textContent = String(filings.length);
@@ -1305,6 +1448,7 @@
   els.closeSidebar.addEventListener("click", closeMobileSidebar);
   els.sidebarScrim.addEventListener("click", closeMobileSidebar);
   els.dismissError.addEventListener("click", clearError);
+  $("sample-company").addEventListener("click", startAnalysis);
   els.form.addEventListener("submit", startAnalysis);
   els.openAuditBtn.addEventListener("click", openAuditDrawer);
   els.renderCardBtn.addEventListener("click", triggerRenderCard);
@@ -1346,6 +1490,7 @@
     clearError();
     renderHistory();
     closeMobileSidebar();
+    try { localStorage.removeItem("sec-last-open"); } catch { /* ephemeral session */ }
     els.tickerInput.value = "";
     els.tickerInput.focus();
   });
@@ -1366,7 +1511,7 @@
   }
 
   els.tickerInput.addEventListener("input", () => {
-    clearTimeout(state.searchTimer);
+    hideSuggestions();
     const val = els.tickerInput.value.trim();
     if (val.length < 2) {
       hideSuggestions();
@@ -1487,7 +1632,9 @@
     installDialogLightDismissFallback();
     void checkHealth();
     const analyses = await loadHistory();
-    const latestCompleted = analyses.find((a) => a.status === "completed");
+    let last;
+    try { last = localStorage.getItem("sec-last-open"); } catch { /* ephemeral session */ }
+    const latestCompleted = analyses.find((a) => a.id === last && a.status === "completed");
     if (latestCompleted && !state.activeId) {
       await openAnalysis(latestCompleted.id);
     }

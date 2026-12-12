@@ -290,8 +290,9 @@ async def fetch_filings_and_risk_shifts(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Pull company filings via search-filings and compare recent vs prior 12m risk-topic disclosures."""
     today = date.today()
-    one_year_ago = today - timedelta(days=365)
-    two_years_ago = today - timedelta(days=730)
+    # Search endpoints include both dates. Keep the periods equal and disjoint.
+    one_year_ago = today - timedelta(days=364)
+    two_years_ago = one_year_ago - timedelta(days=365)
 
     filings: list[dict[str, Any]] = []
     seen_acc: set[str] = set()
@@ -354,71 +355,83 @@ async def fetch_filings_and_risk_shifts(
 
     # 2. Compare risk-factor / footnote mentions in recent 12m vs prior 12m via EDGAR full-text search
     sem = asyncio.Semaphore(2)
-    shifts: list[dict[str, Any]] = []
-
-    async def _probe_topic(topic: str, query_expr: str) -> None:
-        async with sem:
-            recent_hits = 0
-            prior_hits = 0
-            sample_filing: str | None = None
-            sample_url: str | None = None
-            try:
-                r_curr = await client.call_action(
-                    "io.b3os/sec-edgar/search-filings",
-                    {
-                        "query": query_expr,
-                        "forms": forms,
-                        "ciks": [cik],
-                        "start_date": one_year_ago.isoformat(),
-                        "end_date": today.isoformat(),
-                    },
-                )
-                o_curr = r_curr.output if isinstance(r_curr.output, dict) else {}
-                recent_hits = int(o_curr.get("total") or len(o_curr.get("hits") or []))
-                hits_curr = o_curr.get("hits") or []
-                if hits_curr and isinstance(hits_curr[0], dict):
-                    sample_filing = f"{hits_curr[0].get('form', '')} ({hits_curr[0].get('file_date', '')})"
-                    sample_url = hits_curr[0].get("index_url")
-            except B3IQError:
-                pass
-
-            await asyncio.sleep(0.05)
-            try:
-                r_prev = await client.call_action(
-                    "io.b3os/sec-edgar/search-filings",
-                    {
-                        "query": query_expr,
-                        "forms": forms,
-                        "ciks": [cik],
-                        "start_date": two_years_ago.isoformat(),
-                        "end_date": (one_year_ago - timedelta(days=1)).isoformat(),
-                    },
-                )
-                o_prev = r_prev.output if isinstance(r_prev.output, dict) else {}
-                prior_hits = int(o_prev.get("total") or len(o_prev.get("hits") or []))
-            except B3IQError:
-                pass
-
-            if recent_hits > 0 and prior_hits == 0:
-                direction = "new"
-            elif recent_hits > prior_hits:
-                direction = "escalated"
-            elif recent_hits < prior_hits:
-                direction = "reduced"
-            else:
-                direction = "unchanged"
-
-            shifts.append(
+    async def _search(query: str, start: date, end: date) -> dict[str, Any]:
+        window: dict[str, Any] = {
+            "start_date": start.isoformat(), "end_date": end.isoformat(),
+            "status": "unavailable", "count": None,
+        }
+        try:
+            response = await client.call_action(
+                "io.b3os/sec-edgar/search-filings",
                 {
-                    "topic": topic,
-                    "query": query_expr,
-                    "recent_12m_hits": recent_hits,
-                    "prior_12m_hits": prior_hits,
-                    "direction": direction,
-                    "filing_ref": sample_filing,
-                    "index_url": sample_url,
-                }
+                    "query": query, "forms": forms, "ciks": [cik],
+                    "start_date": window["start_date"], "end_date": window["end_date"],
+                },
             )
+        except B3IQError:
+            return window
+        output = response.output
+        if response.upstream_status is not None and not 200 <= response.upstream_status < 300:
+            return window
+        if not isinstance(output, dict) or output.get("error"):
+            return window
 
-    await asyncio.gather(*[_probe_topic(t, q) for t, q in RISK_PROBES])
+        # Hits are a page of samples. Only an explicit, exact total can establish zero.
+        total = output.get("total")
+        if isinstance(total, str) and total.isascii() and total.isdigit() and len(total) <= 16:
+            total = int(total)
+        hits = output.get("hits", [])
+        if type(total) is not int or total < 0 or not isinstance(hits, list) or len(hits) > total:
+            return window
+        if output.get("total_is_lower_bound") is True:
+            return {**window, "status": "lower_bound", "minimum": total}
+        if output.get("total_is_lower_bound", False) is not False:
+            return window
+
+        window.update(status="exact", count=total)
+        for hit in hits:
+            if not isinstance(hit, dict):
+                continue
+            filed = str(hit.get("file_date") or "")
+            if filed and not window["start_date"] <= filed <= window["end_date"]:
+                continue
+            url = hit.get("index_url")
+            if not isinstance(url, str) or not url.startswith(("https://www.sec.gov/", "https://sec.gov/")):
+                continue
+            window["filing_ref"] = " · ".join(str(v) for v in (hit.get("form"), filed) if v)
+            window["index_url"] = url
+            break
+        return window
+
+    async def _probe_topic(topic: str, query: str) -> dict[str, Any]:
+        async with sem:
+            recent = await _search(query, one_year_ago, today)
+            await asyncio.sleep(0.05)
+            prior = await _search(query, two_years_ago, one_year_ago - timedelta(days=1))
+
+        current, previous = recent["count"], prior["count"]
+        if current is None or previous is None:
+            direction = "unknown"
+        elif current > 0 and previous == 0:
+            direction = "new"
+        elif current > previous:
+            direction = "escalated"
+        elif current < previous:
+            direction = "reduced"
+        else:
+            direction = "unchanged"
+
+        return {
+            "topic": topic,
+            "query": query,
+            "recent_12m_hits": current,
+            "prior_12m_hits": previous,
+            "recent_search": recent,
+            "prior_search": prior,
+            "direction": direction,
+            "filing_ref": recent.get("filing_ref"),
+            "index_url": recent.get("index_url"),
+        }
+
+    shifts = await asyncio.gather(*(_probe_topic(t, q) for t, q in RISK_PROBES))
     return filings, shifts

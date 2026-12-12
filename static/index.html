@@ -28,12 +28,10 @@
     <aside class="sidebar" id="sidebar" aria-label="Saved tear sheets">
       <div class="sidebar-header">
         <div class="brand">
-          <span class="b3-brand-mark" aria-hidden="true">
-            <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
-              <g transform="translate(14 14) scale(0.076) translate(-160.41 -103.17)">
-                <path d="M231.076 91.958H237.162C243.305 91.958 247.826 91.4364 250.724 90.3931C253.738 89.3499 255.244 86.51 255.244 81.8734C255.244 76.5413 254.201 73.0638 252.115 71.441C250.028 69.7023 245.45 68.8329 238.379 68.8329H236.814L219.246 68.3113L204.287 68.8329C199.187 68.8329 195.303 69.7602 192.637 71.6149C190.087 73.3536 188.812 76.6572 188.812 81.5256V84.6553H156.124C156.124 70.7455 158.326 61.1245 162.731 55.7924C167.252 50.4603 174.265 47.3886 183.77 46.5772C193.391 45.6498 198.671 45.1282 203.076 45.0123C207.597 44.7805 213.393 44.6646 220.463 44.6646H225.158L250.376 45.1862C263.59 45.1862 273.153 47.4465 279.065 51.9672C285.093 56.372 288.106 64.9497 288.106 77.7004C288.106 81.4097 287.875 84.5394 287.411 87.0895C286.947 89.6397 285.904 92.1319 284.281 94.5661C282.774 96.8844 279.876 98.797 275.588 100.304C270.487 101.695 266.894 102.68 264.807 103.26C274.892 104.419 281.789 106.737 285.498 110.215C289.208 113.576 291.062 120.241 291.062 130.21C291.062 140.411 288.164 148.235 282.369 153.683C276.689 159.015 264.46 161.681 245.681 161.681H219.942L199.418 161.507C184.118 161.507 172.932 159.421 165.861 155.248C158.906 150.959 155.428 141.628 155.428 127.254L155.776 120.995H187.595C187.595 127.138 188.638 131.485 190.725 134.035C192.811 136.469 196.868 137.687 202.896 137.687L221.333 137.86H239.074L243.073 138.034C247.594 138.034 251.187 137.281 253.853 135.774C256.635 134.267 258.026 131.311 258.026 126.906C258.026 122.038 256.925 118.734 254.723 116.996C252.52 115.141 248.927 114.214 243.943 114.214L235.423 114.388H209.336V91.958H231.076Z" fill="#ffffff"/>
-                <path d="M29.7458 45.4004H125.369C138.707 45.4004 145.983 46.613 152.046 49.5579C161.4 54.4083 165.211 62.2037 165.211 76.9282C165.211 91.6527 160.014 99.7944 149.101 101.873C160.014 104.731 165.038 113.306 165.038 130.11C165.038 146.913 161.227 152.11 152.046 156.96C146.676 159.732 138.707 160.944 125.369 160.944H29.7458V45.4004ZM114.455 91.4794C121.211 91.4794 123.636 91.133 125.888 90.0936C128.66 88.5345 130.392 85.4164 130.392 81.4321C130.392 77.4478 128.14 73.2903 124.329 71.9045C122.077 71.2116 120.345 71.0384 113.589 71.0384H64.0453V91.4794H114.455ZM114.455 135.133C121.211 135.133 123.636 134.787 125.888 133.747C128.66 132.188 130.392 129.07 130.392 125.086C130.392 121.102 128.14 116.944 124.329 115.558C122.077 114.865 120.345 114.692 113.589 114.692H64.0453V135.133H114.455Z" fill="#ffffff"/>
-              </g>
+          <span class="b3-brand-mark b3-product" aria-hidden="true">
+            <svg viewBox="0 0 32 32" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 24h22M4 28h24M7 21v-7M13 21v-7M25 21v-7M4 11l12-7 12 7z" />
+              <path class="signal" stroke-width="2.45" d="M19 14v7" />
             </svg>
           </span>
           <span class="brand-title">SEC Analyst</span>
@@ -212,27 +210,33 @@
         </section>
 
         <!-- Empty Welcome State -->
-        <section class="b3-card empty-desk" id="empty-desk">
-          <div class="empty-desk-inner">
-            <div class="b3-label">Equity forensics</div>
-            <h2>Audit any US public issuer from primary SEC XBRL filings.</h2>
-            <p class="empty-copy">
-              Live EDGAR facts, ECB FX conversion, isolated Python verification, and persisted tear sheets — enter a ticker or pick a quick preset above to begin.
-            </p>
-            <div class="capability-grid">
-              <div class="cap-card">
-                <div class="cap-kicker">Sandboxed math</div>
-                <div class="cap-text">Growth, margins, FCF conversion, Rule of 40, and Altman Z″ execute deterministically in isolated Python.</div>
-              </div>
-              <div class="cap-card">
-                <div class="cap-kicker">Revisions &amp; risk diffs</div>
-                <div class="cap-text">Flags comparative XBRL revisions and trailing vs prior 12-month risk-factor escalations.</div>
-              </div>
-              <div class="cap-card">
-                <div class="cap-kicker">Export &amp; render</div>
-                <div class="cap-text">Local persistence, Markdown/JSON export, and 2× shareable tear-sheet PNGs.</div>
-              </div>
-            </div>
+        <section class="empty-desk" id="empty-desk">
+          <div class="intro-well">
+            <svg class="paper-art" viewBox="0 0 170 152" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+              <path d="M8 110 86 149 164 110 86 72Z" fill="currentColor" opacity=".06" stroke="none"/>
+              <g fill="var(--app-sbg)">
+                <path d="M12 86 86 49 160 86V98L86 135 12 98Z"/>
+                <path d="M12 86 86 123 160 86M86 123v12"/>
+                <path d="M12 86 86 123V135L12 98Z" fill="currentColor" opacity=".13"/>
+                <path d="M12 90 86 127 160 90M12 94 86 131 160 94" fill="none" opacity=".3"/>
+                <path d="M12 72 86 35 160 72 86 109Z"/>
+                <path d="M12 60 86 23 160 60 86 97Z"/>
+              </g>
+              <g transform="matrix(1 -.5 1 .5 13 46)">
+                <rect width="74" height="74" rx="3" fill="var(--app-pbg)"/>
+                <g stroke-width="2"><path d="M12 59v-13h9v13zm14 0V33h9v26zm14 0V39h9v20z" fill="currentColor" opacity=".45"/>
+<path d="M54 59V20h9v39z" fill="var(--hp4-accent)"/><path d="M10 67h55M12 15h23m-23 6h11"/></g>
+              </g>
+            </svg>
+            <h2>Compare SEC filings</h2>
+            <p>Trace revenue and margins back to the filings. See which risks changed.</p>
+            <button id="sample-company" class="b3-btn b3-btn-raised" type="button">
+              <svg width="25" height="18" viewBox="0 0 25 18" fill="currentColor" aria-hidden="true">
+                <path d="M1 17v-4h4v4zm6 0v-4h4v4zm6 0V9h4v8z" opacity=".45"/>
+                <path d="M19 17V1h4v16z" fill="var(--hp4-accent)"/>
+              </svg>
+              Open NVDA sample
+            </button>
           </div>
         </section>
 
@@ -242,6 +246,7 @@
           <header class="b3-card sheet-header">
             <div class="sheet-top-row">
               <div class="ticker-line">
+                <span id="sheet-sample" hidden class="b3-pill" data-tone="warning">Offline sample</span>
                 <span class="ticker-badge" id="sheet-ticker">MSFT</span>
                 <h2 class="company-name" id="sheet-company-name">Microsoft Corp</h2>
                 <span class="b3-pill" data-tone="warning" id="sheet-verdict">Watch</span>
@@ -305,10 +310,17 @@
           <div class="two-col-grid">
             <section class="b3-card chart-panel" data-kind="box">
               <div class="b3-panel-head">
-                <h3 class="b3-heading">Revenue &amp; margin</h3>
+                <h3 class="b3-heading">Annual results</h3>
                 <span class="b3-label tabular-nums" id="fx-badge"></span>
               </div>
               <div class="b3-card-body chart-body">
+                <div class="trend-toolbar">
+                  <span>Revenue</span>
+                  <div class="b3-seg" id="margin-select" role="group" aria-label="Margin series">
+                    <button type="button" data-margin="operating_margin_pct" aria-pressed="true">Operating margin</button>
+                    <button type="button" data-margin="net_margin_pct" aria-pressed="false">Net margin</button>
+                  </div>
+                </div>
                 <div class="chart-stage" id="chart-stage"></div>
                 <div class="chart-meta-footer" id="chart-meta-footer"></div>
               </div>
@@ -321,6 +333,7 @@
               </div>
               <div class="b3-card-body flags-body">
                 <div class="flags-content">
+                  <div id="flag-notes"></div>
                   <ul class="b3-rows flags-list" id="flags-list"></ul>
                   <div class="flags-overflow-wrap" id="flags-overflow-wrap" hidden>
                     <ul class="b3-rows flags-list flags-overflow-list" id="flags-overflow-list"></ul>
@@ -380,7 +393,7 @@
           <div class="memo-layout">
             <section class="b3-card memo-panel" data-kind="box">
               <div class="b3-panel-head">
-                <h3 class="b3-heading">Institutional forensics memo</h3>
+                <h3 class="b3-heading">Analyst memo</h3>
                 <span class="b3-label" id="memo-model-tag"></span>
               </div>
               <div class="b3-card-body">
@@ -392,10 +405,11 @@
             <div class="side-stack">
               <section class="b3-card" data-kind="box">
                 <div class="b3-panel-head">
-                  <h3 class="b3-heading">Risk-factor disclosure shifts</h3>
-                  <span class="b3-label">12m vs prior 12m</span>
+                  <h3 class="b3-heading">EDGAR full-text matches</h3>
+                  <span class="b3-label" id="risk-coverage"></span>
                 </div>
                 <div class="b3-card-body rows-card-body">
+                  <p class="shift-guide">Recent 12 months vs prior 12 months</p>
                   <ul class="b3-rows shifts-list" id="shifts-list"></ul>
                 </div>
               </section>

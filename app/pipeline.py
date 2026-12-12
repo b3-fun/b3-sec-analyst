@@ -86,11 +86,14 @@ def _derive_default_verdict(flags: list[dict[str, Any]]) -> str:
     return "CLEAN"
 
 
-def _build_demo_memo(
+def _build_metrics_memo(
     profile: dict[str, Any],
     quant: dict[str, Any],
     risk_shifts: list[dict[str, Any]],
+    *,
+    demo: bool = False,
 ) -> dict[str, Any]:
+    """Use measured values and comparable search windows only."""
     kpis = quant["kpis"]
     cur = quant["currency"]
     ticker = profile["ticker"]
@@ -108,15 +111,23 @@ def _build_demo_memo(
     net_str = f"{net_m:.2f}%" if net_m is not None else "N/A"
     fcf_str = f"{fcf_c:.1f}%" if fcf_c is not None else "N/A"
     r40_str = f"{r40:.1f}" if r40 is not None else "N/A"
-    z_str = f"{altman:.2f} ({kpis.get('altman_zone', 'n/a')})" if altman is not None else "N/A"
-    escalated = [s["topic"] for s in risk_shifts if s.get("direction") in {"new", "escalated"}]
-    shift_note = (
-        f"Disclosure frequency escalated in: {', '.join(escalated)}."
-        if escalated
-        else "No material escalation in tracked risk-factor disclosure counts over the trailing 12 months."
-    )
+    zone = str(kpis.get("altman_zone") or "n/a").replace("_", " ")
+    z_str = f"{altman:.2f} ({zone})" if altman is not None else "N/A"
+    incomplete = [row for row in risk_shifts if row["direction"] == "unknown"]
+    comparable = [row for row in risk_shifts if row["direction"] != "unknown"]
+    coverage = ""
+    if incomplete:
+        coverage = f"Partial EDGAR coverage. {len(comparable)} of {len(risk_shifts)} topics comparable. "
+        if verdict == "CLEAN":
+            verdict = "INCOMPLETE"
+    notes = [
+        f"- {row['topic']} — {row['recent_12m_hits']} recent matches vs {row['prior_12m_hits']} prior."
+        for row in comparable
+    ]
+    notes.extend(f"- {row['topic']} — comparison unavailable." for row in incomplete)
+    shift_note = "\n".join(notes) or "No full-text comparisons available."
     summary = (
-        f"{name} ({ticker}, CIK {profile['cik']}) generated {rev} ({kpis['period_basis']}) with "
+        f"{coverage}{name} ({ticker}, CIK {profile['cik']}) generated {rev} ({kpis['period_basis']}) with "
         f"{yoy_str} YoY revenue growth, {op_str} operating margin, and {net_str} net margin. "
         f"Free cash flow conversion stands at {fcf_str} with Rule-of-40 at {r40_str}."
     )
@@ -136,7 +147,7 @@ def _build_demo_memo(
         "executive_summary": summary,
         "memo_markdown": memo_md,
         "additional_flags": [],
-        "model": "demo-offline",
+        "model": "demo-offline" if demo else "metrics-only",
         "usage": {},
     }
 
@@ -198,6 +209,8 @@ def _build_synthesis_messages(
     system_prompt = (
         "You are a senior institutional equity-research and SEC accounting forensics analyst. "
         "Every number you cite MUST come verbatim from the Python-verified JSON bundle below. "
+        "EDGAR totals count matching search results. More matches do not establish higher risk. "
+        "Zero matches apply only to the exact query and date range. Never claim a new or absent risk from counts alone. "
         "Never invent, estimate, or recompute arithmetic that is not present in the bundle. "
         "Cite exact XBRL tags, fiscal periods, form types (10-K/10-Q/8-K), and accession numbers where available. "
         "Return STRICT JSON with keys:\n"
@@ -266,9 +279,11 @@ class ForensicsPipeline:
         forms: list[str],
         currency: str,
         run_python_forensics: bool,
+        sample: bool = False,
     ) -> asyncio.Task[None]:
         task = asyncio.create_task(
             self._run_analysis(
+                sample=sample,
                 analysis_id=analysis_id,
                 query=query,
                 forms=forms,
@@ -575,6 +590,7 @@ class ForensicsPipeline:
         forms: list[str],
         currency: str,
         run_python_forensics: bool,
+        sample: bool = False,
     ) -> None:
         try:
             if self._analysis_semaphore.locked():
@@ -588,6 +604,7 @@ class ForensicsPipeline:
 
             async with self._analysis_semaphore:
                 await self._run_analysis_locked(
+                    sample=sample,
                     analysis_id=analysis_id,
                     query=query,
                     forms=forms,
@@ -638,6 +655,7 @@ class ForensicsPipeline:
         forms: list[str],
         currency: str,
         run_python_forensics: bool,
+        sample: bool = False,
     ) -> None:
         started_total = time.perf_counter()
         self.store.update_status(analysis_id, status="running")
@@ -649,10 +667,12 @@ class ForensicsPipeline:
             data={"query": query, "forms": forms, "currency": currency},
         )
 
-        # --- DEMO MODE (explicitly enabled ONLY via DEMO_MODE=1) ---
-        if self.settings.demo_mode:
+        sample = sample or self.settings.demo_mode
+        if sample:
             await asyncio.sleep(0.05)
             demo = demo_lookup_company(query)
+            if demo is None:
+                raise ValueError("No sample available for this company.")
             profile = {k: v for k, v in demo.items() if k not in {"concepts", "filings", "risk_shifts"}}
             self.store.update_status(
                 analysis_id,
@@ -697,7 +717,7 @@ class ForensicsPipeline:
                 "script_source": build_sandbox_verification_script(),
                 "sandbox_deleted": True,
             }
-            memo = _build_demo_memo(profile, quant, demo["risk_shifts"])
+            memo = _build_metrics_memo(profile, quant, demo["risk_shifts"], demo=True)
             filings = demo["filings"]
             risk_shifts = demo["risk_shifts"]
             ir_excerpts: list[dict[str, Any]] = []
@@ -790,15 +810,19 @@ class ForensicsPipeline:
                 ),
                 self._fetch_ir_coverage(analysis_id, profile["name"], profile["ticker"]),
             )
+            compared = sum(row["direction"] != "unknown" for row in risk_shifts)
             self._emit(
                 analysis_id,
                 event_type="progress",
                 stage="filings_ir",
                 message=(
-                    f"Indexed {len(filings)} SEC filings, {len(risk_shifts)} risk-topic comparisons, "
+                    f"Indexed {len(filings)} SEC filings, {compared} of {len(risk_shifts)} comparable topics, "
                     f"and {len(ir_excerpts)} Browsers IR excerpt(s)."
                 ),
-                data={"filings_count": len(filings), "ir_count": len(ir_excerpts)},
+                data={
+                    "filings_count": len(filings), "ir_count": len(ir_excerpts),
+                    "comparable_topics": compared, "unavailable_topics": len(risk_shifts) - compared,
+                },
             )
 
             # 4. Exact Python financial forensics & SVG chart (isolated code-interpreter sandbox by default)
@@ -856,45 +880,56 @@ class ForensicsPipeline:
                 },
             )
 
-            # 5. Institutional Forensics Memo grounded strictly in verified metrics
-            self._emit(
-                analysis_id,
-                event_type="stage",
-                stage="synthesis",
-                message=f"Synthesizing institutional forensics memo via {self.settings.b3iq_model}…",
-                data={"model": self.settings.b3iq_model},
-            )
-            messages = _build_synthesis_messages(profile, quant, filings, risk_shifts, ir_excerpts)
-            chat = await self.client.chat_completion(messages, temperature=0.15, max_tokens=2200)
-            parsed_memo = _extract_json_block(chat.content)
-            if parsed_memo:
-                verdict_raw = str(parsed_memo.get("verdict") or "").upper()
-                verdict = (
-                    verdict_raw
-                    if verdict_raw in {"CLEAN", "WATCH", "ELEVATED_RISK"}
-                    else _derive_default_verdict(quant["programmatic_flags"])
+            # Keep incomplete full-text evidence out of generated claims and qualitative flags.
+            if compared < len(risk_shifts):
+                self._emit(
+                    analysis_id,
+                    event_type="stage",
+                    stage="synthesis",
+                    message="Incomplete EDGAR searches. Summarizing measured metrics and comparable topics only.",
+                    data={"model": "metrics-only"},
                 )
-                memo = {
-                    "verdict": verdict,
-                    "executive_summary": str(parsed_memo.get("executive_summary") or "").strip(),
-                    "memo_markdown": str(parsed_memo.get("memo_markdown") or chat.content).strip(),
-                    "additional_flags": parsed_memo.get("additional_flags")
-                    if isinstance(parsed_memo.get("additional_flags"), list)
-                    else [],
-                    "model": chat.model,
-                    "usage": chat.usage,
-                    "duration_ms": chat.duration_ms,
-                }
+                memo = _build_metrics_memo(profile, quant, risk_shifts)
             else:
-                memo = {
-                    "verdict": _derive_default_verdict(quant["programmatic_flags"]),
-                    "executive_summary": (chat.content.splitlines()[0] if chat.content else "")[:320],
-                    "memo_markdown": chat.content,
-                    "additional_flags": [],
-                    "model": chat.model,
-                    "usage": chat.usage,
-                    "duration_ms": chat.duration_ms,
-                }
+                # 5. Institutional Forensics Memo grounded strictly in verified metrics
+                self._emit(
+                    analysis_id,
+                    event_type="stage",
+                    stage="synthesis",
+                    message=f"Synthesizing institutional forensics memo via {self.settings.b3iq_model}…",
+                    data={"model": self.settings.b3iq_model},
+                )
+                messages = _build_synthesis_messages(profile, quant, filings, risk_shifts, ir_excerpts)
+                chat = await self.client.chat_completion(messages, temperature=0.15, max_tokens=2200)
+                parsed_memo = _extract_json_block(chat.content)
+                if parsed_memo:
+                    verdict_raw = str(parsed_memo.get("verdict") or "").upper()
+                    verdict = (
+                        verdict_raw
+                        if verdict_raw in {"CLEAN", "WATCH", "ELEVATED_RISK"}
+                        else _derive_default_verdict(quant["programmatic_flags"])
+                    )
+                    memo = {
+                        "verdict": verdict,
+                        "executive_summary": str(parsed_memo.get("executive_summary") or "").strip(),
+                        "memo_markdown": str(parsed_memo.get("memo_markdown") or chat.content).strip(),
+                        "additional_flags": parsed_memo.get("additional_flags")
+                        if isinstance(parsed_memo.get("additional_flags"), list)
+                        else [],
+                        "model": chat.model,
+                        "usage": chat.usage,
+                        "duration_ms": chat.duration_ms,
+                    }
+                else:
+                    memo = {
+                        "verdict": _derive_default_verdict(quant["programmatic_flags"]),
+                        "executive_summary": (chat.content.splitlines()[0] if chat.content else "")[:320],
+                        "memo_markdown": chat.content,
+                        "additional_flags": [],
+                        "model": chat.model,
+                        "usage": chat.usage,
+                        "duration_ms": chat.duration_ms,
+                    }
 
         # Merge programmatic Python flags + LLM filing flags (avoid duplicate titles)
         merged_flags: list[dict[str, Any]] = list(quant.get("programmatic_flags") or [])
@@ -959,7 +994,7 @@ class ForensicsPipeline:
             "audit_log": audit_log,
             "concept_fetch_log": concept_log,
             "timing": {"total_ms": total_ms},
-            "demo_mode": self.settings.demo_mode,
+            "demo_mode": sample,
         }
 
         self.store.save_completed_analysis(

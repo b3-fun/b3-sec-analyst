@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from app.b3iq_client import B3IQClient, B3IQError
 from app.config import APP_NAME, APP_VERSION, Settings
 from app.db import AnalysisStore
-from app.demo_data import demo_search_companies
+from app.demo_data import demo_lookup_company, demo_search_companies
 from app.edgar import search_companies_live
 from app.export import render_markdown_export
 from app.models import AnalysisCreateRequest, EvalRequest, RenderCardRequest
@@ -143,7 +143,11 @@ def create_app(
         store: AnalysisStore = request.app.state.store
         pipeline: ForensicsPipeline = request.app.state.pipeline
 
-        analysis_id = f"sec_{uuid.uuid4().hex[:12]}"
+        sample = body.sample or request.app.state.settings.demo_mode
+        if sample and not demo_lookup_company(body.ticker_or_query):
+            raise HTTPException(status_code=422, detail="Samples are available for NVDA and AAPL.")
+        prefix = "sec_sample_" if sample else "sec_"
+        analysis_id = prefix + uuid.uuid4().hex[:12]
         record = store.create_analysis(
             analysis_id=analysis_id,
             query=body.ticker_or_query,
@@ -153,6 +157,7 @@ def create_app(
         )
         pipeline.start_analysis(
             analysis_id=analysis_id,
+            sample=sample,
             query=body.ticker_or_query,
             forms=body.forms,
             currency=body.currency,
@@ -258,7 +263,7 @@ def create_app(
         _refresh_svg_chart(item)
         card_html = build_tear_sheet_card_html(item, theme=req_opts.theme)
 
-        if cfg_state.demo_mode:
+        if cfg_state.demo_mode or (item.get("payload") or {}).get("demo_mode"):
             card_record = {
                 "screenshot_id": f"demo_shot_{analysis_id}",
                 "format": req_opts.format,

@@ -1,6 +1,6 @@
-<p align="center">
-  <img src="./assets/hero-banner.png" alt="SEC Financial Analyst on B3IQ" width="880" />
-</p>
+# SEC Analyst
+
+**Did NVIDIA’s margins rise with revenue?** Choose **Open NVDA sample** and switch the chart from operating margin to net margin. Check the fiscal years in the XBRL ledger, then open the linked filing to inspect the original figures.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-sec-analyst">
@@ -20,80 +20,39 @@
 </p>
 
 <p align="center">
-  <a href="https://sec-analyst.b3iq.app"><b>Live App</b></a> &middot;
-  <a href="#live-walkthrough">Demo</a> &middot;
-  <a href="#architecture">Architecture</a> &middot;
-  <a href="#b3iq-vs-diy-stack">B3IQ vs. DIY</a> &middot;
-  <a href="#quickstart">Quickstart</a> &middot;
-  <a href="https://b3iq.org/platform/templates">All Templates</a>
+  <img src="./assets/preview.png" alt="Offline NVIDIA tear sheet with annual revenue, operating margin and a four-year ledger" width="1040" />
 </p>
 
-Enter any US ticker or CIK (`NVDA`, `AAPL`, `MSFT`, `PLTR`) to pull primary SEC EDGAR 10-K, 10-Q, and 8-K XBRL facts without API keys. An isolated Python microVM (`egress: deny`) verifies margins, free cash flow, Altman Z'', and currency conversions before exporting a PNG tear sheet.
+## Read a tear sheet
 
-<p align="center">
-  <img src="./assets/preview.png" alt="SEC Financial Analyst live on B3IQ — NVIDIA CORP tear sheet" width="880" />
-</p>
+- **Annual results** puts revenue and the selected margin on separate scales. The ledger lists values for each fiscal year.
+- **Red flags** lists checks that triggered. A clean result covers only the checks and periods with usable data.
+- **EDGAR full-text matches** compares two consecutive annual search windows. Open **Search evidence** to see the query and filing links. A missing or incomplete count makes the comparison unknown.
 
-## Live Walkthrough
+## Run locally
 
-<p align="center">
-  <img src="./assets/demo.gif" alt="SEC Financial Analyst animated walkthrough on sec-analyst.b3iq.app" width="880" />
-</p>
-
-<p align="center"><em>Pulling live SEC EDGAR XBRL facts and running sandboxed ratio verification on sec-analyst.b3iq.app.</em></p>
-
-## Architecture
-
-<p align="center">
-  <img src="./assets/architecture.png" alt="SEC Financial Analyst B3IQ architecture" width="880" />
-</p>
-
-<p align="center"><em>Primary EDGAR filings and ECB FX flow straight into an isolated Python quant VM and 2 GiB SQLite tear-sheet archive.</em></p>
-
-## B3IQ vs. DIY Stack
-
-<p align="center">
-  <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — SEC Financial Analyst" width="880" />
-</p>
-
-<p align="center"><em>Right-sized 512 MiB B3IQ service with Qwen 3.5 9B FP8 token parity (Dec 2026 list prices; solo hobby free tiers differ). Methodology and raw JSON in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
-
-<details>
-<summary><strong>View full 3-tier cost breakdown (Solo / Team / Scale)</strong></summary>
-
-<br/>
-
-| Stack | Vendors | External Keys | Solo (100/mo) | Team (1,000/mo · 4 devs) | Scale (10,000/mo · 5 devs) |
-| :--- | :---: | :---: | ---: | ---: | ---: |
-| **B3IQ Platform** (`512 MiB` · `b3iq.yaml`) | **1** | **0** | `$6.34` | **`$12.46`** | `$73.67` |
-| **Vercel + Turso + Browserless + OpenRouter** | 4 | 3 | `$0.19` | `$135.86` | `$287.60` |
-| **Railway + E2B + Browserless + OpenRouter** | 4 | 3 | `$5.19` | `$197.08` | `$330.82` |
-
-</details>
-
-## Quickstart
+From the repository root with Python 3.11 or newer, run
 
 ```bash
-# Deploy directly from GitHub on B3IQ (zero secrets required)
-npx b3iq deploy https://github.com/b3-fun/b3-sec-analyst
-
-# Local tests & offline demo
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/pytest -q
-DEMO_MODE=1 .venv/bin/uvicorn app.main:app --port 8000
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt pytest
+.venv/bin/python -m pytest -q
+DEMO_MODE=1 DATA_DIR=./data/demo .venv/bin/python -m uvicorn app.main:app --port 8000
 ```
 
-<details>
-<summary><strong>Forensic checks, API & CI evals</strong></summary>
+Open [localhost:8000](http://localhost:8000). **Demo mode** supports NVDA and AAPL. The figures, disclosures and exchange rates are illustrative. Sample exports retain the offline label.
 
-<br/>
+## Run live
 
-- **Verified metrics:** YoY revenue growth, operating and net margin, FCF conversion, stock-based comp dilution, Rule-of-40, Altman Z'' score, restatement flags, and risk-factor diffs.
-- **Keyless packs:** `io.b3os/sec-edgar` and `io.b3os/frankfurter` (`USD`, `EUR`, `GBP`, `JPY`).
-- **Endpoints:** `GET /healthz`, `POST /api/analyses`, `GET /api/analyses/:id/stream` (SSE), `POST /api/eval`.
-- **CI evals:** `b3iq.yaml` runs `evals/cases.jsonl` checking financial ratio math to `±0.02`.
+Deploy your fork with [b3iq.yaml](./b3iq.yaml). Enter a ticker, company name or CIK and choose **Analyze**. The sample button always uses saved data.
 
-</details>
+The service reads SEC EDGAR filings and XBRL facts through B3IQ. It uses Frankfurter for currency conversion and can run the financial calculations in an isolated Python sandbox. Inspect **Trace** and the calculation details before relying on a result. Live runs consume credits. The default public deployment shares saved tear sheets and allows visitors to delete them.
+
+## API
+
+- Submit `{"ticker_or_query":"NVDA","sample":true}` to `POST /api/analyses` for the example. Omit `sample` for regular analysis.
+- Follow `GET /api/analyses/{id}/stream`, then read `GET /api/analyses/{id}` or download `GET /api/analyses/{id}/export.md`.
+- [Evaluation cases](./evals/cases.jsonl) exercise the ratio calculations through `POST /api/eval`.
 
 ---
 

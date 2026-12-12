@@ -11,6 +11,14 @@ def _pct(val: float | None, *, signed: bool = False) -> str:
     return f"{val:+.2f}%" if signed else f"{val:.2f}%"
 
 
+def _search_count(shift: dict[str, Any], period: str) -> str:
+    search = shift.get(f"{period}_search") or {}
+    if search.get("status") == "lower_bound":
+        return f"≥{search['minimum']}"
+    count = shift.get(f"{period}_12m_hits")
+    return str(count) if count is not None else "Unknown"
+
+
 def render_markdown_export(analysis: dict[str, Any]) -> str:
     """Export an institutional SEC forensics tear sheet as clean GitHub-flavored Markdown."""
     payload = analysis.get("payload") or {}
@@ -33,6 +41,7 @@ def render_markdown_export(analysis: dict[str, Any]) -> str:
     lines: list[str] = [
         f"# SEC Forensics Tear Sheet: {name} ({ticker})",
         "",
+        *(["> Offline sample. Figures and disclosures are illustrative.", ""] if payload.get("demo_mode") else []),
         f"- **CIK:** `{cik}`",
         f"- **Industry (SIC):** {company.get('sic') or 'N/A'} — {company.get('sic_description') or 'N/A'}",
         f"- **Filer Category:** {company.get('category') or 'N/A'} | **Fiscal Year End:** `{company.get('fiscal_year_end') or 'N/A'}`",
@@ -99,18 +108,33 @@ def render_markdown_export(analysis: dict[str, Any]) -> str:
     if risk_shifts:
         lines.extend(
             [
-                "## Risk-Factor & Footnote Disclosure Shifts (Trailing 12m vs Prior 12m)",
+                "## EDGAR full-text matches",
                 "",
-                "| Topic | Recent 12m Hits | Prior 12m Hits | Trend | Sample Filing |",
+                "Only exact totals from both periods are compared. Zero means no matches for this search.",
+                "",
+                "| Topic | Recent 12m | Prior 12m | Change | Sample filing |",
                 "| --- | ---: | ---: | --- | --- |",
             ]
         )
+        changes = {"new": "Recent only", "escalated": "More", "reduced": "Fewer", "unchanged": "Same"}
         for shift in risk_shifts:
-            lines.append(
-                f"| {shift.get('topic')} | {shift.get('recent_12m_hits')} | "
-                f"{shift.get('prior_12m_hits')} | `{shift.get('direction')}` | "
-                f"{shift.get('filing_ref') or 'N/A'} |"
-            )
+            recent = _search_count(shift, "recent")
+            prior = _search_count(shift, "prior")
+            change = changes.get(shift.get("direction"), "Incomplete") if recent.isdigit() and prior.isdigit() else "Incomplete"
+            sample = shift.get("filing_ref") or "—"
+            if shift.get("index_url"):
+                sample = f"[{sample}]({shift['index_url']})"
+            lines.append(f"| {shift.get('topic')} | {recent} | {prior} | {change} | {sample} |")
+        lines.append("")
+        for shift in risk_shifts:
+            if shift.get("query"):
+                lines.append(f"- **{shift['topic']}** `{shift['query']}`")
+            for period in ("recent", "prior"):
+                search = shift.get(f"{period}_search")
+                if not search:
+                    continue
+                status = {"exact": "Exact total", "lower_bound": "Minimum only"}.get(search["status"], "Unknown")
+                lines.append(f"  - {period.title()} · {search['start_date']} to {search['end_date']} · {status}")
         lines.append("")
 
     if memo.get("markdown"):

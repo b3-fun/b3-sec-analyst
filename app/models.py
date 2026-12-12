@@ -9,6 +9,7 @@ ALLOWED_FORMS = ("10-K", "10-Q", "8-K", "DEF 14A", "20-F", "S-1")
 
 
 class AnalysisCreateRequest(BaseModel):
+    sample: bool = False
     ticker_or_query: str = Field(..., min_length=1, max_length=100, description="US public company ticker, name, or CIK")
     forms: list[str] = Field(default_factory=lambda: ["10-K", "10-Q", "8-K"])
     currency: Literal["USD", "EUR", "GBP", "JPY"] = "USD"
