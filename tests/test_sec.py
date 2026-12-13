@@ -821,6 +821,16 @@ def test_explicit_demo_mode_offline_preview(tmp_path: Path) -> None:
         assert detail["ticker"] == "AAPL"
         assert detail["payload"]["demo_mode"] is True
         assert detail["payload"]["kpis"]["currency"] == "GBP"
+        # The inspector must distinguish an unlinked FY from the linked FY,
+        # and keep the original USD values for transparent conversions.
+        payload = detail["payload"]
+        first, last = payload["periods"][0], payload["periods"][-1]
+        assert first["accession_number"] is None
+        assert last["accession_number"] == "0000320193-24-000123"
+        assert last["revenue_display"] == round(last["revenue_usd"] * payload["fx"]["rate"], 2)
+        assert last["operating_margin_pct"] == pytest.approx(
+            100 * last["operating_income_usd"] / last["revenue_usd"], abs=.01
+        )
 
         render_res = tc.post(f"/api/analyses/{created['id']}/render")
         assert render_res.status_code == 200

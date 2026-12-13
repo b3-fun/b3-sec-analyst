@@ -981,11 +981,76 @@
     }
   }
 
+  // Resolve only the accession attached to the selected fact. The newest
+  // issuer filing can cover a different year or form.
+  function revenueSource(row, company) {
+    const cik = String(company?.cik || "").replace(/^0+/, "");
+    const id = String(row.accession_number || "");
+    if (!/^\d{1,10}$/.test(cik) || !/^\d{10}-\d\d-\d{6}$/.test(id)) return "";
+    return `https://www.sec.gov/Archives/edgar/data/${cik}/${id.replaceAll("-", "")}/${id}-index.htm`;
+  }
+
+  function selectYear(index) {
+    const p = state.activeAnalysis?.payload;
+    const row = p?.periods?.[index];
+    const detail = $("year-detail");
+    $("year-label").textContent = row ? "Revenue · " + row.label : "Revenue";
+    const currency = p?.kpis?.currency || state.activeAnalysis?.currency || "USD";
+    $("year-units").textContent = row ? currency : "";
+    if (!row) {
+      detail.textContent = "No annual period available.";
+      return;
+    }
+    for (const button of els.chartStage.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(Number(button.dataset.period) === index));
+    }
+    const metric = $("margin-select").querySelector('[aria-pressed="true"]').dataset.margin;
+    const net = metric === "net_margin_pct";
+    const income = net ? row.net_income_usd : row.operating_income_usd;
+    const margin = net ? "Net margin" : "Operating margin";
+    const exact = value => Number.isFinite(value) ? value.toLocaleString("en-US",{maximumFractionDigits:2}) : "Unavailable";
+    const hasRevenue = Number.isFinite(row.revenue_usd);
+    const source = hasRevenue && revenueSource(row, p.company);
+    const growth = row.yoy_revenue_growth_pct;
+    const audit = p.audit_log;
+    const mode = audit?.verification_mode || audit?.execution_mode ? formatVerificationMode(audit) : "Calculation mode unavailable";
+    const fx = currency !== "USD" ? `<p>${Number.isFinite(p.fx?.rate) && hasRevenue
+      ? `USD ${exact(row.revenue_usd)} × ${escapeHtml(p.fx.rate)} = ${escapeHtml(currency)} ${exact(row.revenue_display)}` : "Exchange rate unavailable"}</p>` : "";
+    detail.innerHTML = `
+      <div class="year-amount">${escapeHtml(formatMoney(row.revenue_display, currency))}</div>
+      <span class="b3-label">${Number.isFinite(growth) ? escapeHtml(formatPct(growth,true))+" year over year" : "No prior-year comparison"}</span>
+      <dl>
+        <div><dt>Year ended</dt><dd>${escapeHtml(row.period_end || "Unknown")}</dd></div>
+        <div><dt>${margin}</dt><dd>${escapeHtml(formatPct(row[metric]))}</dd></div>
+        <div><dt>Filed</dt><dd>${escapeHtml(row.filed || "Unknown")}</dd></div>
+        <div><dt>Revenue source</dt><dd>${source
+          ? `<a target="_blank" rel="noopener noreferrer" href="${source}">Open ${escapeHtml(row.form || "filing")} ↗</a>`
+          : "Filing link unavailable"}</dd></div>
+      </dl>
+      <div class="year-origin">${p.demo_mode ? "Illustrative figures · Offline sample" : "SEC EDGAR · XBRL"}</div>
+      <details class="year-math">
+        <summary>View calculation</summary>
+        <p>Revenue · USD ${exact(row.revenue_usd)}</p>
+        <code>${escapeHtml(p.tags_used?.revenue || "Revenue tag unavailable")}</code>
+        ${fx}
+        <p>${margin} · ${Number.isFinite(income) && hasRevenue && row.revenue_usd !== 0 && Number.isFinite(row[metric])
+          ? `${exact(income)} ÷ ${exact(row.revenue_usd)} = ${escapeHtml(formatPct(row[metric]))}` : "Insufficient data"}</p>
+        <code>${escapeHtml(p.tags_used?.[net ? "net_income" : "operating_income"] || "Income tag unavailable")}</code>
+        <p>${escapeHtml(mode)}</p>
+      </details>`;
+  }
+
+  els.chartStage.addEventListener("click", event => {
+    const column = event.target.closest("button[data-period]");
+    if (column) selectYear(Number(column.dataset.period));
+  });
+
   // Revenue and margin share fiscal-year columns, each with its own scale.
   // Straight segments stop at missing periods rather than implying continuity.
-  function renderAnnualTrend(periods, currency) {
+  function renderAnnualTrend(periods, currency, selected = periods.length - 1) {
     const rows = periods.slice(-6);
     if (!rows.length) {
+      selectYear(-1);
       els.chartStage.textContent = "No annual data in the selected filings.";
       return;
     }
@@ -1010,17 +1075,22 @@
       }
       const height = Number.isFinite(rev) ? 100 * Math.abs(rev) / scale : 0;
       const bottom = 100 * (Math.min(0, rev || 0) - low) / scale;
-      return `<div class="annual-column">
+      return `<button type="button" class="annual-column" data-period="${periods.length - rows.length + i}" aria-controls="year-detail" aria-label="${escapeHtml(row.label)} revenue ${escapeHtml(formatMoney(rev, currency))}">
         <span class="margin-amount" ${present ? "" : "data-missing"} style="top:${present ? y(margin) : 40}px">${present ? escapeHtml(formatPct(margin)) : "—"}</span>
-        <div class="annual-bar"><i style="height:${height}%;bottom:${bottom}%"></i></div>
+        <span class="annual-bar"><i style="height:${height}%;bottom:${bottom}%"></i></span>
         <strong>${escapeHtml(formatMoney(rev, currency))}</strong>
         <span>${escapeHtml(formatShortFy(row.label))}</span>
-      </div>`;
+      </button>`;
     });
     els.chartStage.innerHTML = `<div class="annual-series" style="--years:${rows.length};--zero:${100 * high / scale}%">
       <svg aria-hidden="true" width="100%" height="80" stroke="currentColor" stroke-width="2">${lines}</svg>
       ${columns.join("")}
     </div>`;
+    selectYear(selected);
+    const active = els.chartStage.querySelector('[aria-pressed="true"]');
+    if (active && els.chartStage.scrollWidth > els.chartStage.clientWidth) {
+      els.chartStage.scrollLeft = active.offsetLeft - (els.chartStage.clientWidth - active.offsetWidth) / 2;
+    }
   }
 
   $("margin-select").addEventListener("click", e => {
@@ -1029,7 +1099,8 @@
     for (const button of $("margin-select").children) button.setAttribute("aria-pressed", String(button === selected));
     const analysis = state.activeAnalysis;
     const p = analysis?.payload;
-    if (p) renderAnnualTrend(p.periods || [], p.kpis?.currency || analysis.currency || "USD");
+    const active = els.chartStage.querySelector('[aria-pressed="true"]');
+    if (p) renderAnnualTrend(p.periods || [], p.kpis?.currency || analysis.currency || "USD", Number(active?.dataset.period ?? -1));
   });
 
   function searchCount(count, search) {
@@ -1222,18 +1293,9 @@
           ? latestAnnual.label
           : "Annual";
     els.chartMetaFooter.textContent = `${periodSpan} · ${cur}`;
-    const sources = document.createElement("div");
-    sources.className = "chart-sources";
-    for (const filing of filings.filter(f => /^https:\/\//i.test(f.index_url)).slice(0, 3)) {
-      const link = document.createElement("a");
-      link.href = filing.index_url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = `${filing.form || "EDGAR"} ↗`;
-      link.title = filing.filing_date || "Open filing";
-      sources.append(link);
-    }
-    els.chartMetaFooter.append(sources);
+    const instruction = document.createElement("span");
+    instruction.textContent = periods.length ? "Select a year for evidence" : "";
+    els.chartMetaFooter.append(instruction);
 
     // Red Flags — crisp top-2 preview with unboxed count & `View all N →`
     const INITIAL_VISIBLE_FLAGS = 2;

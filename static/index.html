@@ -305,10 +305,6 @@
             <div class="company-meta tabular-nums" id="sheet-meta"></div>
           </header>
 
-          <!-- Clean 4-Column Hero KPI Strip -->
-          <section class="b3-strip kpi-strip" id="kpi-strip" aria-label="Headline financial metrics"></section>
-
-          <!-- Equal-Height Chart + Red Flags Grid -->
           <div class="two-col-grid">
             <section class="b3-card chart-panel" data-kind="box">
               <div class="b3-panel-head">
@@ -328,6 +324,16 @@
               </div>
             </section>
 
+            <section class="b3-card year-info" data-kind="box" aria-label="Revenue source" aria-live="polite">
+              <div class="b3-panel-head">
+                <h3 class="b3-heading" id="year-label">Revenue</h3>
+                <span class="b3-label" id="year-units"></span>
+              </div>
+              <div class="b3-card-body" id="year-detail"></div>
+            </section>
+          </div>
+
+          <section class="b3-strip kpi-strip" id="kpi-strip" aria-label="Latest financial metrics"></section>
             <section class="b3-card flags-panel" data-kind="box">
               <div class="b3-panel-head">
                 <h3 class="b3-heading">Red flags</h3>
@@ -354,7 +360,7 @@
                 </div>
               </div>
             </section>
-          </div>
+
 
           <!-- Secondary Solvency & Dilution Ratios (Quiet 1-line strip below the fold) -->
           <section class="b3-strip ratios-strip" id="telemetry-bar" aria-label="Forensic solvency and dilution ratios"></section>
