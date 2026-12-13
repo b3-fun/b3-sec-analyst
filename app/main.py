@@ -15,7 +15,7 @@ from app.b3iq_client import B3IQClient, B3IQError
 from app.config import APP_NAME, APP_VERSION, Settings
 from app.db import AnalysisStore
 from app.demo_data import demo_lookup_company, demo_search_companies
-from app.edgar import search_companies_live
+from app.edgar import normalize_company_query, search_companies_live
 from app.export import render_markdown_export
 from app.models import AnalysisCreateRequest, EvalRequest, RenderCardRequest
 from app.pipeline import ForensicsPipeline
@@ -103,7 +103,7 @@ def create_app(
     ) -> JSONResponse:
         cfg_state: Settings = request.app.state.settings
         client: B3IQClient = request.app.state.client
-        cleaned = q.strip()
+        cleaned = normalize_company_query(q)
         if not cleaned:
             raise HTTPException(status_code=400, detail="Query parameter 'q' must not be empty.")
 
@@ -144,13 +144,14 @@ def create_app(
         pipeline: ForensicsPipeline = request.app.state.pipeline
 
         sample = body.sample or request.app.state.settings.demo_mode
-        if sample and not demo_lookup_company(body.ticker_or_query):
+        query = normalize_company_query(body.ticker_or_query)
+        if sample and not demo_lookup_company(query):
             raise HTTPException(status_code=422, detail="Samples are available for NVDA and AAPL.")
         prefix = "sec_sample_" if sample else "sec_"
         analysis_id = prefix + uuid.uuid4().hex[:12]
         record = store.create_analysis(
             analysis_id=analysis_id,
-            query=body.ticker_or_query,
+            query=query,
             forms=body.forms,
             currency=body.currency,
             run_python_forensics=body.run_python_forensics,
@@ -158,7 +159,7 @@ def create_app(
         pipeline.start_analysis(
             analysis_id=analysis_id,
             sample=sample,
-            query=body.ticker_or_query,
+            query=query,
             forms=body.forms,
             currency=body.currency,
             run_python_forensics=body.run_python_forensics,

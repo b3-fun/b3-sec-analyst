@@ -1,6 +1,6 @@
 # SEC Analyst
 
-**Did NVIDIA’s margins rise with revenue?** Choose **Open NVDA sample** and switch the chart from operating margin to net margin. Check the fiscal years in the XBRL ledger, then open the linked filing to inspect the original figures.
+Explore a company’s SEC filings. Compare revenue and margins across years, then trace the numbers to their original filings.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-sec-analyst">
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/preview.png" alt="Offline NVIDIA tear sheet with annual revenue, operating margin and a four-year ledger" width="1040" />
+  <a href="https://sec-analyst.b3iq.app"><img src="./assets/preview.png" alt="NVIDIA sample sheet comparing revenue and operating margin over four fiscal years" width="1040" /></a>
 </p>
 
 ## Read a tear sheet

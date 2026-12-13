@@ -33,6 +33,7 @@
     seenEventSeqs: new Set(),
     searchTimer: null,
     suggestions: [],
+    selectedCompany: null,
     activeSuggestionIdx: -1,
     flagsExpanded: false,
     flagsTotalCount: 0,
@@ -501,7 +502,9 @@
   // Company search autocomplete
   function hideSuggestions() {
     clearTimeout(state.searchTimer);
+    state.searchRequest?.abort();
     state.searchRequest = null;
+    els.tickerInput.removeAttribute("aria-activedescendant");
     els.suggestionsList.hidden = true;
     els.tickerInput.setAttribute("aria-expanded", "false");
     state.suggestions = [];
@@ -509,24 +512,24 @@
   }
 
   async function fetchCompanySuggestions(q) {
-    const request = state.searchRequest = {};
+    const request = state.searchRequest = new AbortController();
     if (q.length < 2) {
       hideSuggestions();
       return;
     }
     try {
-      const res = await fetch(`./api/companies/search?q=${encodeURIComponent(q)}`, { cache: "no-store" });
+      const res = await fetch(`./api/companies/search?q=${encodeURIComponent(q)}`, { cache: "no-store", signal: request.signal });
       if (state.searchRequest !== request) return;
       if (!res.ok) {
         hideSuggestions();
         return;
       }
       const data = await parseJsonSafe(res);
+      if (state.searchRequest !== request) return;
       if (!data || typeof data !== "object") {
         hideSuggestions();
         return;
       }
-      if (state.searchRequest !== request) return;
       const companies = (data.companies || []).slice(0, 7);
       if (!companies.length) {
         hideSuggestions();
@@ -538,7 +541,7 @@
         .map((c, idx) => {
           const ticker = c.tickers ? String(c.tickers).split(",")[0].trim() : `CIK ${c.cik}`;
           return `
-            <li class="suggestion-item" role="option" data-idx="${idx}" aria-selected="false">
+            <li class="suggestion-item" role="option" id="company-option-${idx}" data-idx="${idx}" aria-selected="false">
               <span><span class="suggestion-ticker">${escapeHtml(ticker)}</span>${escapeHtml(c.name)}</span>
               <span class="suggestion-cik mono">CIK ${escapeHtml(c.cik)}</span>
             </li>
@@ -548,7 +551,7 @@
       els.suggestionsList.hidden = false;
       els.tickerInput.setAttribute("aria-expanded", "true");
     } catch (_) {
-      hideSuggestions();
+      if (state.searchRequest === request) hideSuggestions();
     }
   }
 
@@ -826,12 +829,24 @@
     const sample = e?.currentTarget?.id === "sample-company";
     const query = sample ? "NVDA" : (els.tickerInput.value || "").trim();
     if (!query) return;
+    const selected = !sample && state.selectedCompany?.ticker === query ? state.selectedCompany : null;
 
     const forms = [...els.form.querySelectorAll('[role="checkbox"][name="forms"]')]
       .filter(control => control.checked)
       .map(control => control.value);
     const currency = els.currencySelect.value || "USD";
     const runPython = els.sandboxCheckbox ? els.sandboxCheckbox.checked : true;
+    const selectedForms = forms.length ? forms : ["10-K", "10-Q", "8-K"];
+    // The explicit example uses fixed data. Reopen a matching saved sheet
+    // without launching a duplicate job. Live submissions always fetch afresh.
+    if (sample) {
+      const existing = state.analyses.find(item =>
+        item.id.startsWith("sec_sample_") && item.status === "completed" &&
+        item.ticker === query && item.currency === currency &&
+        item.run_python_forensics === runPython &&
+        JSON.stringify(item.forms) === JSON.stringify(selectedForms));
+      if (existing) return openAnalysis(existing.id);
+    }
     const reqSeq = ++state.startRequestSeq;
     const activity = startActivity("SEC analysis", sample ? "sample" : state.demoMode ? "demo" : "live");
     activity.log("Analysis", activity.mode === "live" ? "Submitting analysis" : "Opening sample");
@@ -846,8 +861,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sample,
-          ticker_or_query: query,
-          forms: forms.length ? forms : ["10-K", "10-Q", "8-K"],
+          ticker_or_query: selected?.cik ? String(selected.cik) : query,
+          forms: selectedForms,
           currency,
           run_python_forensics: runPython,
         }),
@@ -1117,6 +1132,7 @@
 
     els.topbarTitle.textContent = formatTopbarTitle(analysis);
     els.tickerInput.value = ticker;
+    state.selectedCompany = company.cik ? { ticker, cik: company.cik } : null;
     els.currencySelect.value = cur;
     els.sheetTicker.textContent = ticker;
     els.sheetCompanyName.textContent = displayName;
@@ -1584,6 +1600,8 @@
     renderHistory();
     closeMobileSidebar();
     try { localStorage.removeItem("sec-last-open"); } catch { /* ephemeral session */ }
+    hideSuggestions();
+    state.selectedCompany = null;
     els.tickerInput.value = "";
     els.tickerInput.focus();
   });
@@ -1598,12 +1616,14 @@
   for (const chip of document.querySelectorAll(".chip[data-ticker]")) {
     chip.addEventListener("click", () => {
       if (chip.disabled || state.isSubmitting || els.runBtn.disabled) return;
+      state.selectedCompany = null;
       els.tickerInput.value = chip.dataset.ticker || "";
       startAnalysis();
     });
   }
 
   els.tickerInput.addEventListener("input", () => {
+    state.selectedCompany = null;
     hideSuggestions();
     const val = els.tickerInput.value.trim();
     if (val.length < 2) {
@@ -1613,15 +1633,38 @@
     state.searchTimer = setTimeout(() => fetchCompanySuggestions(val), 240);
   });
 
-  els.suggestionsList.addEventListener("click", (e) => {
-    const li = e.target.closest(".suggestion-item");
-    if (!li) return;
-    const item = state.suggestions[Number(li.dataset.idx)];
+  function selectCompany(item) {
     if (!item) return;
     const ticker = item.tickers ? String(item.tickers).split(",")[0].trim() : String(item.cik);
+    state.selectedCompany = { ticker, cik: item.cik };
     els.tickerInput.value = ticker;
     hideSuggestions();
     els.tickerInput.focus();
+  }
+
+  els.suggestionsList.addEventListener("click", (e) => {
+    const li = e.target.closest(".suggestion-item");
+    if (li) selectCompany(state.suggestions[Number(li.dataset.idx)]);
+  });
+
+  els.tickerInput.addEventListener("keydown", (e) => {
+    const count = state.suggestions.length;
+    if (!count || e.isComposing) return;
+    if (e.key === "Escape") return hideSuggestions();
+    if (e.key === "Enter" && state.activeSuggestionIdx >= 0) {
+      e.preventDefault();
+      return selectCompany(state.suggestions[state.activeSuggestionIdx]);
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const previous = state.activeSuggestionIdx;
+    const next = e.key === "ArrowDown" ? (previous + 1) % count : previous <= 0 ? count - 1 : previous - 1;
+    state.activeSuggestionIdx = next;
+    const options = els.suggestionsList.children;
+    options[previous]?.setAttribute("aria-selected", "false");
+    options[next].setAttribute("aria-selected", "true");
+    els.tickerInput.setAttribute("aria-activedescendant", options[next].id);
+    options[next].scrollIntoView({ block: "nearest" });
   });
 
   document.addEventListener("click", (e) => {

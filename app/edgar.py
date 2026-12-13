@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -78,6 +79,16 @@ RISK_PROBES: list[tuple[str, str]] = [
 ]
 
 
+def normalize_company_query(query: str) -> str:
+    """Accept common ticker and CIK notation without rewriting ordinary company names."""
+    query = query.strip()
+    cik = re.fullmatch(r"(?:CIK\s*:?\s*)?([0-9]{1,10})", query, re.I)
+    if cik:
+        return str(int(cik[1]))
+    ticker = re.fullmatch(r"(?:\$|(?:NASDAQ|NYSE|AMEX)\s*:\s*)([A-Z][A-Z0-9.-]{0,12})", query, re.I)
+    return ticker[1].upper() if ticker else query
+
+
 def _pick_best_company_match(query: str, companies: list[dict[str, Any]]) -> dict[str, Any] | None:
     if not companies:
         return None
@@ -94,11 +105,21 @@ def _pick_best_company_match(query: str, companies: list[dict[str, Any]]) -> dic
         for comp in companies:
             if int(comp.get("cik") or 0) == q_cik:
                 return comp
-    # 3. Prefer entries that actually carry a public ticker
-    for comp in companies:
-        if comp.get("tickers"):
-            return comp
-    return companies[0]
+    # A partial name can match several unrelated issuers. Never pick one by result order.
+    def name(value: str) -> str:
+        value = re.sub(r"\s+\([^()]+\)$", "", value.strip().upper())
+        return re.sub(r"[^A-Z0-9]", "", value)
+
+    exact = [c for c in companies if name(str(c.get("name") or "")) == name(query)]
+    if len(exact) == 1:
+        return exact[0]
+    # "Apple" should still find "Apple Inc. (AAPL)" ahead of unrelated name matches.
+    suffixes = ("INC", "CORP", "CORPORATION", "INCORPORATED", "LTD", "LIMITED", "PLC")
+    legal_names = {name(query) + suffix for suffix in suffixes}
+    matches = [c for c in companies if name(str(c.get("name") or "")) in legal_names]
+    if not exact and len(matches) == 1:
+        return matches[0]
+    return companies[0] if len(companies) == 1 else None
 
 
 async def search_companies_live(client: B3IQClient, query: str) -> dict[str, Any]:
@@ -126,13 +147,19 @@ async def search_companies_live(client: B3IQClient, query: str) -> dict[str, Any
 
 async def resolve_company_profile(client: B3IQClient, query: str) -> dict[str, Any]:
     """Resolve ticker/name/CIK -> SEC company profile and recent filings."""
-    stripped = query.strip()
+    stripped = normalize_company_query(query)
     if stripped.isdigit():
         cik = int(stripped)
         matched_hint: dict[str, Any] = {"cik": cik, "name": f"CIK {cik}", "tickers": None}
     else:
         search = await search_companies_live(client, stripped)
         matched_hint = _pick_best_company_match(stripped, search["companies"]) or {}
+        if search["companies"] and not matched_hint:
+            raise B3IQError(
+                status=422, code="company_ambiguous",
+                detail="Several SEC filers match. Choose a company from the suggestions or enter its ticker or CIK.",
+                endpoint="/v1/actions/call",
+            )
         if not matched_hint.get("cik"):
             raise B3IQError(
                 status=404,
@@ -147,6 +174,12 @@ async def resolve_company_profile(client: B3IQClient, query: str) -> dict[str, A
         {"cik": cik, "limit": 25},
     )
     profile = profile_res.output if isinstance(profile_res.output, dict) else {}
+    if not profile or (profile.get("cik") is not None and str(profile["cik"]).lstrip("0") != str(cik)):
+        raise B3IQError(
+            status=502, code="company_mismatch",
+            detail="SEC EDGAR did not return a matching company profile. Check the CIK and retry.",
+            endpoint="/v1/actions/call",
+        )
     tickers = profile.get("tickers") if isinstance(profile.get("tickers"), list) else []
     primary_ticker = (
         str(tickers[0]).upper()

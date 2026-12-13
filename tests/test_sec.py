@@ -30,6 +30,32 @@ from app.render_card import build_tear_sheet_card_html
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def test_company_resolution_pins_the_selected_cik_and_refuses_ambiguous_or_wrong_issuers(tmp_path: Path) -> None:
+    from app.edgar import normalize_company_query, resolve_company_profile
+
+    assert normalize_company_query("$nvda") == normalize_company_query("Nasdaq: nvda") == "NVDA"
+    assert normalize_company_query("Apple Inc.") == "Apple Inc."
+    gw = MockB3IQGateway()
+
+    async def check() -> None:
+        client = B3IQClient(_make_settings(tmp_path), transport=httpx.MockTransport(gw.handler))
+        try:
+            profile = await resolve_company_profile(client, "CIK 0001045810")
+            assert profile["ticker"] == "NVDA"
+            assert len(gw.calls) == 1
+            with pytest.raises(B3IQError) as ambiguous:
+                await resolve_company_profile(client, "Corp")
+            assert ambiguous.value.code == "company_ambiguous"
+            assert len(gw.calls) == 2
+            with pytest.raises(B3IQError) as mismatch:
+                await resolve_company_profile(client, "Apple Inc.")
+            assert mismatch.value.code == "company_mismatch"
+        finally:
+            await client.close()
+
+    asyncio.run(check())
+
+
 def _make_settings(
     tmp_path: Path,
     *,
