@@ -11,13 +11,14 @@ from typing import Any
 
 import httpx
 import pytest
+from b3iq import AsyncB3IQ
 from fastapi.testclient import TestClient
 
 from app.b3iq_client import B3IQClient, B3IQError
 from app.config import Settings
 from app.db import AnalysisStore
 from app.main import create_app
-from app.pipeline import ForensicsPipeline
+from app.pipeline import ForensicsPipeline, _extract_json_block
 from app.quant_math import (
     build_financial_svg_chart,
     compute_altman_z_double_prime,
@@ -38,7 +39,7 @@ def test_company_resolution_pins_the_selected_cik_and_refuses_ambiguous_or_wrong
     gw = MockB3IQGateway()
 
     async def check() -> None:
-        client = B3IQClient(_make_settings(tmp_path), transport=httpx.MockTransport(gw.handler))
+        client = _client(_make_settings(tmp_path), gw.handler)
         try:
             profile = await resolve_company_profile(client, "CIK 0001045810")
             assert profile["ticker"] == "NVDA"
@@ -60,22 +61,24 @@ def _make_settings(
     tmp_path: Path,
     *,
     demo_mode: bool = False,
-    b3iq_api_key: str = "",
-    retry_base_delay_s: float = 0.0,
 ) -> Settings:
     return Settings(
         app_name="b3-sec-analyst",
         app_version="1.0.0",
-        b3iq_api_url="http://b3iq.test",
-        b3iq_api_key=b3iq_api_key,
         b3iq_model="b3os/default",
         data_dir=tmp_path / "data",
         demo_mode=demo_mode,
         sandbox_id="sbx_head_01",
         request_timeout_s=15.0,
         sandbox_timeout_s=120,
-        retry_base_delay_s=retry_base_delay_s,
     )
+
+
+def _client(cfg: Settings, handler: Any, *, max_retries: int = 3) -> B3IQClient:
+    """The app's client on a mock API: the SDK sends every call to `handler`, as it would from inside the service."""
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    sdk = AsyncB3IQ(node_url="http://b3iq.test", api_key=None, http_client=http, max_retries=max_retries)
+    return B3IQClient(cfg, sdk=sdk)
 
 
 class MockB3IQGateway:
@@ -86,13 +89,11 @@ class MockB3IQGateway:
         *,
         fail_run_code: bool = False,
         fail_vision: bool = False,
-        use_invoke_fallback: bool = False,
         sandbox_429_count: int = 0,
         render_use_url_expires_at: bool = False,
     ) -> None:
         self.fail_run_code = fail_run_code
         self.fail_vision = fail_vision
-        self.use_invoke_fallback = use_invoke_fallback
         self.sandbox_429_count = sandbox_429_count
         self.render_use_url_expires_at = render_use_url_expires_at
         self.calls: list[dict[str, Any]] = []
@@ -125,11 +126,6 @@ class MockB3IQGateway:
 
         # Action Packs
         if method == "POST" and path == "/v1/actions/call":
-            if self.use_invoke_fallback:
-                return httpx.Response(404, json={"detail": "Route not found"})
-            return self._handle_action(body_json or {})
-
-        if method == "POST" and path == "/v1/actions/invoke":
             return self._handle_action(body_json or {})
 
         # Vision / Browsers
@@ -531,7 +527,7 @@ def _parse_sse_frames(raw_text: str) -> list[dict[str, Any]]:
 def test_healthz_and_static_assets(tmp_path: Path) -> None:
     gw = MockB3IQGateway()
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
 
     with TestClient(app) as tc:
@@ -600,10 +596,10 @@ def test_healthz_and_static_assets(tmp_path: Path) -> None:
         assert (REPO_ROOT / "assets" / "try-live-demo-light.svg").is_file()
 
 
-def test_company_search_and_invoke_fallback(tmp_path: Path) -> None:
-    gw = MockB3IQGateway(use_invoke_fallback=True)
+def test_company_search(tmp_path: Path) -> None:
+    gw = MockB3IQGateway()
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
 
     with TestClient(app) as tc:
@@ -613,16 +609,13 @@ def test_company_search_and_invoke_fallback(tmp_path: Path) -> None:
         assert data["total"] == 2
         assert data["companies"][0]["cik"] == 1045810
         assert data["companies"][0]["tickers"] == "NVDA"
-        # Verify fallback occurred cleanly from /v1/actions/call -> /v1/actions/invoke
-        paths = [c["path"] for c in gw.calls]
-        assert "/v1/actions/call" in paths
-        assert "/v1/actions/invoke" in paths
+        assert [c["path"] for c in gw.calls] == ["/v1/actions/call"]
 
 
 def test_full_forensics_pipeline_fx_sandbox_sse_render_and_export(tmp_path: Path) -> None:
     gw = MockB3IQGateway()
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
 
     with TestClient(app) as tc:
@@ -663,10 +656,10 @@ def test_full_forensics_pipeline_fx_sandbox_sse_render_and_export(tmp_path: Path
         assert len(action_calls) >= 5
         assert all(str(c["json"]["ref"]).endswith("@1") for c in action_calls)
 
-        # Verify in-sandbox placeholder auth & b3os/default model on infer call
+        # Inside the service the SDK sends no key, and the infer call names the b3os/default model
         infer_calls = [c for c in gw.calls if c["path"] == "/v1/infer/chat/completions"]
         assert len(infer_calls) == 1
-        assert infer_calls[0]["auth"] == "Bearer in-sandbox"
+        assert infer_calls[0]["auth"] is None
         assert infer_calls[0]["json"]["model"] == "b3os/default"
 
         # Verify persisted tear sheet in SQLite
@@ -741,7 +734,7 @@ def test_full_forensics_pipeline_fx_sandbox_sse_render_and_export(tmp_path: Path
 def test_sandbox_cleanup_guaranteed_when_run_code_fails(tmp_path: Path) -> None:
     gw = MockB3IQGateway(fail_run_code=True, fail_vision=True)
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
 
     with TestClient(app) as tc:
@@ -768,7 +761,7 @@ def test_sandbox_cleanup_guaranteed_when_run_code_fails(tmp_path: Path) -> None:
 def test_eval_suite_all_cases_pass(tmp_path: Path) -> None:
     gw = MockB3IQGateway()
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
 
     cases_path = REPO_ROOT / "evals" / "cases.jsonl"
@@ -860,7 +853,7 @@ def test_quant_math_unit_edge_cases() -> None:
 def test_local_deterministic_mode_and_sse_replay_across_restart(tmp_path: Path) -> None:
     gw = MockB3IQGateway()
     cfg = _make_settings(tmp_path)
-    client1 = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client1 = _client(cfg, gw.handler)
     app1 = create_app(cfg, b3iq_client=client1)
 
     with TestClient(app1) as tc:
@@ -880,7 +873,7 @@ def test_local_deterministic_mode_and_sse_replay_across_restart(tmp_path: Path) 
         assert detail["payload"]["audit_log"]["verified_in_sandbox"] is False
 
     # Reopen a fresh app instance pointing at the same SQLite volume path
-    client2 = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client2 = _client(cfg, gw.handler)
     app2 = create_app(cfg, b3iq_client=client2)
     with TestClient(app2) as tc2:
         listed = tc2.get("/api/analyses").json()
@@ -896,7 +889,7 @@ def test_local_deterministic_mode_and_sse_replay_across_restart(tmp_path: Path) 
 def test_unknown_company_returns_honest_structured_error(tmp_path: Path) -> None:
     gw = MockB3IQGateway()
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
 
     with TestClient(app) as tc:
@@ -960,161 +953,80 @@ def test_svg_chart_nice_ticks_bar_cap_and_unobstructed_right_axis() -> None:
     assert format_axis_money(1e12, "USD") == "$1T"
 
 
-def test_b3iq_client_retries_429_and_503_with_retry_after_cap_and_no_retry_on_4xx(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recorded_sleeps: list[float] = []
-
-    async def fake_sleep(delay: float) -> None:
-        recorded_sleeps.append(delay)
-
-    monkeypatch.setattr("app.b3iq_client.asyncio.sleep", fake_sleep)
-
+def test_b3iq_client_retries_a_busy_api_and_reports_the_api_error(tmp_path: Path) -> None:
     async def _run() -> None:
-        cfg = _make_settings(tmp_path, retry_base_delay_s=0.25)
+        cfg = _make_settings(tmp_path)
+        ref = "io.b3os/sec-edgar/search-companies"
 
-        # 1) 429 concurrency_limited retries and respects Retry-After capped at 5s
-        attempts_429 = 0
+        # A 429 with Retry-After is retried by the SDK until the call succeeds.
+        attempts = 0
 
-        def handler_429(request: httpx.Request) -> httpx.Response:
-            nonlocal attempts_429
-            attempts_429 += 1
-            if attempts_429 == 1:
+        def busy_then_ok(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
                 return httpx.Response(
                     429,
-                    headers={"Retry-After": "60"},
+                    headers={"Retry-After": "0"},
                     json={"error": {"code": "concurrency_limited", "message": "Busy"}},
                 )
-            if attempts_429 == 2:
-                return httpx.Response(
-                    429,
-                    headers={"Retry-After": "1.5"},
-                    json={"error": {"code": "concurrency_limited", "message": "Still busy"}},
-                )
-            return httpx.Response(200, json={"ref": "io.b3os/sec-edgar/search-companies@1", "output": {"companies": []}})
+            return httpx.Response(200, json={"ref": f"{ref}@1", "output": {"companies": []}})
 
-        client_429 = B3IQClient(cfg, transport=httpx.MockTransport(handler_429))
+        client = _client(cfg, busy_then_ok)
         try:
-            res = await client_429.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
-            assert attempts_429 == 3
+            res = await client.call_action(ref, {"query": "NVDA"})
+            assert attempts == 3
             assert res.output == {"companies": []}
-            assert recorded_sleeps == [5.0, 1.5]
+            assert res.resolved_ref == f"{ref}@1"
         finally:
-            await client_429.close()
+            await client.close()
 
-        # 2) 503 node_unavailable retries exactly 3 times (4 total attempts) then raises
-        recorded_sleeps.clear()
-        attempts_503 = 0
+        # An error the API returns reaches the app with its status, code and detail, without a retry on 4xx.
+        for status_code, code in ((400, "invalid_request"), (401, "unauthorized"), (403, "forbidden"), (404, "action_not_found")):
+            attempts = 0
 
-        def handler_503(request: httpx.Request) -> httpx.Response:
-            nonlocal attempts_503
-            attempts_503 += 1
-            return httpx.Response(
-                503,
-                json={"error": {"code": "node_unavailable", "message": "No healthy node"}},
-            )
+            def refuse(request: httpx.Request, status_code: int = status_code, code: str = code) -> httpx.Response:
+                nonlocal attempts
+                attempts += 1
+                return httpx.Response(status_code, json={"error": {"code": code, "message": "No retry"}})
 
-        client_503 = B3IQClient(cfg, transport=httpx.MockTransport(handler_503))
-        try:
-            with pytest.raises(B3IQError) as exc_info:
-                await client_503.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
-            assert exc_info.value.status == 503
-            assert exc_info.value.code == "node_unavailable"
-            assert attempts_503 == 4
-            assert recorded_sleeps == [0.25, 0.5, 1.0]
-        finally:
-            await client_503.close()
-
-        # 3) Never retry 400, 401, 403, 404
-        for status_code in (400, 401, 403, 404):
-            recorded_sleeps.clear()
-            attempts_4xx = 0
-
-            def handler_4xx(request: httpx.Request, code: int = status_code) -> httpx.Response:
-                nonlocal attempts_4xx
-                attempts_4xx += 1
-                return httpx.Response(
-                    code,
-                    json={"error": {"code": "not_found" if code == 404 else f"err_{code}", "message": "No retry"}},
-                )
-
-            client_4xx = B3IQClient(cfg, transport=httpx.MockTransport(handler_4xx))
+            client = _client(cfg, refuse)
             try:
                 with pytest.raises(B3IQError) as exc_info:
-                    await client_4xx.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
-                assert exc_info.value.status == status_code
-                assert attempts_4xx == 1
-                assert recorded_sleeps == []
+                    await client.call_action(ref, {"query": "NVDA"})
+                assert (exc_info.value.status, exc_info.value.code, exc_info.value.detail) == (status_code, code, "No retry")
+                assert exc_info.value.endpoint == "/v1/actions/call"
+                assert attempts == 1
             finally:
-                await client_4xx.close()
+                await client.close()
 
     asyncio.run(_run())
 
 
-def test_placeholder_api_key_filtering_and_b3os_api_key_fallback(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.delenv("B3OS_API_KEY", raising=False)
+def test_a_memo_with_a_real_line_break_inside_a_string_still_parses() -> None:
+    answer = '{\n  "verdict": "CLEAN",\n  "executive_summary": "Revenue grew.",\n  "memo_markdown": "### Flags\\n[]\n"\n}'
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(answer)
+    memo = _extract_json_block(answer)
+    assert memo is not None
+    assert memo["executive_summary"] == "Revenue grew."
+    assert memo["memo_markdown"] == "### Flags\n[]\n"
 
-    for placeholder in ("", "in-sandbox", "your-b3iq-api-key-here", "replace-me", "changeme", "<api-key>"):
-        monkeypatch.setenv("B3IQ_API_KEY", placeholder)
-        cfg = Settings.from_env()
-        assert cfg.has_explicit_api_key is False
-        assert cfg.b3iq_api_key == ""
 
-    # Placeholder B3IQ_API_KEY falls back to real B3OS_API_KEY
-    monkeypatch.setenv("B3IQ_API_KEY", "your-b3iq-api-key-here")
-    monkeypatch.setenv("B3OS_API_KEY", "b3os_live_token_999")
-    cfg_fallback = Settings.from_env()
-    assert cfg_fallback.has_explicit_api_key is True
-    assert cfg_fallback.b3iq_api_key == "b3os_live_token_999"
-
-    # Real B3IQ_API_KEY takes precedence over B3OS_API_KEY
-    monkeypatch.setenv("B3IQ_API_KEY", "b3iq_primary_token_111")
-    cfg_primary = Settings.from_env()
-    assert cfg_primary.has_explicit_api_key is True
-    assert cfg_primary.b3iq_api_key == "b3iq_primary_token_111"
-
-    # Verify non-infer endpoints strip placeholder Authorization headers while infer keeps Bearer in-sandbox
-    seen_headers: list[tuple[str, str | None]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen_headers.append((request.url.path, request.headers.get("authorization")))
-        if request.url.path == "/v1/infer/chat/completions":
-            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
-        return httpx.Response(200, json={"output": {"ok": True}})
-
-    async def _check_headers() -> None:
-        placeholder_cfg = _make_settings(tmp_path, b3iq_api_key="replace-me")
-        client = B3IQClient(placeholder_cfg, transport=httpx.MockTransport(handler))
-        try:
-            await client.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
-            await client.chat_completion([{"role": "user", "content": "hi"}])
-        finally:
-            await client.close()
-
-        fallback_client = B3IQClient(cfg_fallback, transport=httpx.MockTransport(handler))
-        try:
-            await fallback_client.call_action("io.b3os/sec-edgar/search-companies", {"query": "NVDA"})
-        finally:
-            await fallback_client.close()
-
-    asyncio.run(_check_headers())
-    assert seen_headers == [
-        ("/v1/actions/call", None),
-        ("/v1/infer/chat/completions", "Bearer in-sandbox"),
-        ("/v1/actions/call", "Bearer b3os_live_token_999"),
-    ]
+def test_the_app_reaches_b3iq_only_through_the_sdk() -> None:
+    for module in sorted((REPO_ROOT / "app").glob("*.py")):
+        code = module.read_text(encoding="utf-8")
+        for library in ("httpx", "requests", "aiohttp", "urllib.request"):
+            assert not re.search(rf"^\s*(import|from) {re.escape(library)}\b", code, re.M), (
+                f"app/{module.name} imports {library}: call B3IQ through the b3iq SDK"
+            )
 
 
 def test_sandbox_concurrency_limited_429_falls_back_gracefully_and_completes(tmp_path: Path) -> None:
     # Case 1: sandbox 429 persists across all retries -> falls back cleanly to local deterministic XBRL math
     gw_exhausted = MockB3IQGateway(sandbox_429_count=99)
     cfg = _make_settings(tmp_path / "exhausted")
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw_exhausted.handler))
+    client = _client(cfg, gw_exhausted.handler)
     app = create_app(cfg, b3iq_client=client)
 
     with TestClient(app) as tc:
@@ -1161,7 +1073,7 @@ def test_sandbox_concurrency_limited_429_falls_back_gracefully_and_completes(tmp
     # Case 2: transient 429 clears on retry -> runs inside isolated sandbox normally
     gw_transient = MockB3IQGateway(sandbox_429_count=2)
     cfg2 = _make_settings(tmp_path / "transient")
-    client2 = B3IQClient(cfg2, transport=httpx.MockTransport(gw_transient.handler))
+    client2 = _client(cfg2, gw_transient.handler)
     app2 = create_app(cfg2, b3iq_client=client2)
 
     with TestClient(app2) as tc2:
@@ -1260,7 +1172,7 @@ def test_delete_active_analysis_cancels_task_cleanly_without_fk_errors(
     async def _run() -> None:
         gw = MockB3IQGateway()
         cfg = _make_settings(tmp_path)
-        client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+        client = _client(cfg, gw.handler)
         app = create_app(cfg, b3iq_client=client)
 
         async with app.router.lifespan_context(app):
@@ -1302,7 +1214,7 @@ def test_delete_active_analysis_cancels_task_cleanly_without_fk_errors(
 def test_render_card_extracts_url_expires_at(tmp_path: Path) -> None:
     gw = MockB3IQGateway(render_use_url_expires_at=True)
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
 
     with TestClient(app) as tc:
@@ -1433,7 +1345,7 @@ def test_edgar_missing_baseline_never_creates_a_risk_flag_or_zero_in_exports(
     monkeypatch.setattr("app.edgar.date", FilingSnapshotDate)
     gw = PartialEDGARGateway()
     cfg = _make_settings(tmp_path)
-    client = B3IQClient(cfg, transport=httpx.MockTransport(gw.handler))
+    client = _client(cfg, gw.handler)
     app = create_app(cfg, b3iq_client=client)
     with TestClient(app) as tc:
         result = tc.post("/api/analyses", json={"ticker_or_query": "NVDA", "run_python_forensics": False})
@@ -1482,8 +1394,7 @@ def test_edgar_invalid_or_absent_counts_are_unknown(
     monkeypatch.setattr(edgar, "RISK_PROBES", [("Controls", "controls")])
 
     async def run() -> None:
-        transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"output": output}))
-        client = B3IQClient(_make_settings(tmp_path), transport=transport)
+        client = _client(_make_settings(tmp_path), lambda request: httpx.Response(200, json={"output": output}))
         try:
             _, shifts = await edgar.fetch_filings_and_risk_shifts(client, 1045810, ["10-K"], [])
             assert shifts[0]["recent_12m_hits"] is None

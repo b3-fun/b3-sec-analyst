@@ -71,7 +71,8 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
     if start == -1 or end <= start:
         return None
     try:
-        parsed = json.loads(candidate[start : end + 1])
+        # Models put real line breaks inside long strings; strict JSON refuses those.
+        parsed = json.loads(candidate[start : end + 1], strict=False)
     except ValueError:
         return None
     return parsed if isinstance(parsed, dict) else None
