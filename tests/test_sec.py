@@ -18,7 +18,7 @@ from app.b3iq_client import B3IQClient, B3IQError
 from app.config import Settings
 from app.db import AnalysisStore
 from app.main import create_app
-from app.pipeline import ForensicsPipeline
+from app.pipeline import ForensicsPipeline, _extract_json_block
 from app.quant_math import (
     build_financial_svg_chart,
     compute_altman_z_double_prime,
@@ -1001,6 +1001,16 @@ def test_b3iq_client_retries_a_busy_api_and_reports_the_api_error(tmp_path: Path
                 await client.close()
 
     asyncio.run(_run())
+
+
+def test_a_memo_with_a_real_line_break_inside_a_string_still_parses() -> None:
+    answer = '{\n  "verdict": "CLEAN",\n  "executive_summary": "Revenue grew.",\n  "memo_markdown": "### Flags\\n[]\n"\n}'
+    with pytest.raises(json.JSONDecodeError):
+        json.loads(answer)
+    memo = _extract_json_block(answer)
+    assert memo is not None
+    assert memo["executive_summary"] == "Revenue grew."
+    assert memo["memo_markdown"] == "### Flags\n[]\n"
 
 
 def test_the_app_reaches_b3iq_only_through_the_sdk() -> None:
