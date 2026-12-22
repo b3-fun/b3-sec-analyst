@@ -46,7 +46,7 @@ Open [localhost:8000](http://localhost:8000). **Demo mode** supports NVDA and AA
 
 Deploy your fork with [b3iq.yaml](./b3iq.yaml). Enter a ticker, company name or CIK and choose **Analyze**. The sample button always uses saved data.
 
-The service reads SEC EDGAR filings and XBRL facts through B3IQ. It uses Frankfurter for currency conversion and can run the financial calculations in an isolated Python sandbox. Inspect **Trace** and the calculation details before relying on a result. Live runs consume credits. The default public deployment shares saved tear sheets and allows visitors to delete them.
+The service reads SEC EDGAR filings and XBRL facts through B3IQ. It uses Frankfurter for currency conversion and can run the financial calculations in an isolated Python sandbox. Inspect **Trace** and the calculation details before relying on a result. Live runs consume credits. The app opens with a link you share: run `b3iq app link` for one. Everyone with it sees the same saved tear sheets and can delete them. To let anyone in, set `access: public` in the manifest, which needs credit on your account.
 
 ## API
 
